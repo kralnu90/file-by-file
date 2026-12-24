@@ -4,7 +4,7 @@ Usage: python3 tests/device_test.py APP.apk SCREENSHOT_FOLDER [part ...]   Parts
 Only ever use this on an emulator: it needs root and fills the storage with test files. It refuses to run on a real phone."""
 import sys, os, re, json, time, subprocess, pathlib
 import xml.etree.ElementTree as ET
-HERE=pathlib.Path(__file__).parent; APK,SHOTS=sys.argv[1],pathlib.Path(sys.argv[2]); SHOTS.mkdir(parents=True,exist_ok=True); WORK=SHOTS/'files'
+HERE=pathlib.Path(__file__).parent; APK,SHOTS=sys.argv[1],pathlib.Path(sys.argv[2]); SHOTS.mkdir(parents=True,exist_ok=True); WORK=SHOTS.parent/'fbf-test-files'
 PKG='com.kralnugames.filebyfile.test'; ADB=os.environ.get('ADB','adb'); fails=0; t0=time.time(); N=[0]
 def adb(*a,t=170,raw=False): r=subprocess.run([ADB,*a],capture_output=True,timeout=t); return r.stdout if raw else r.stdout.decode(errors='replace')
 def sh(c,t=120): return adb('shell',c,t=t)
@@ -29,7 +29,7 @@ def wait(rx,secs=60,gone=False):
         if bool(m)!=gone: return m[0] if m else True
         if time.time()>end: return None
         time.sleep(.5)
-def tap(rx,secs=30):
+def tap(rx,secs=20):
     m=wait(rx,secs)
     if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); raise SystemExit(1)
     xy(mid(m[1])); return m[0]
@@ -43,8 +43,8 @@ def scroll_to(rx,tries=9):
 def back(): sh('input keyevent 4'); time.sleep(.8)
 def sql(q,db='/data/data/com.android.providers.media.module/databases/external.db'): return sh(f'sqlite3 {db} "{q}"').strip()
 def mine(q): return sql(q,f'/data/data/{PKG}/databases/filebyfile.db')
-def app(): sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); time.sleep(1.5)
-def stop(): sh(f'am force-stop {PKG}')
+def app(): stop(); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); wait('Your phone is',20); time.sleep(.6)
+def stop(): sh(f'am force-stop {PKG}'); time.sleep(.4)
 API=int(sh('getprop ro.build.version.sdk') or 0)
 exp=lambda: json.loads((WORK/'expected.json').read_text())
 def cat(rel,f): 
@@ -78,14 +78,10 @@ def deny():
     tap('^Space$'); x=texts(); ok('Not visible to File by File' in x and '100.0%' in x,'space page counts everything as not visible'); back()
 def allow():
     app(); tap('Choose what it can see'); tap('^Allow$'); tap('(?i)^(allow|allow all)$'); time.sleep(2)
-    if API>=33: 
-        if API<34 or not wait('Can see all',10): pass
-        for _ in range(3):
-            m=[b for t,b,_ in nodes() if t=='Allow']; 
-            if not m: break
-            xy(mid(m[0])); time.sleep(1); d=wait('(?i)^allow( all)?$',3)
-            if d and wait("(?i)^(don.t allow)$",2): tap('(?i)^(allow|allow all)$')
-    back(); wait('Quick Tidy'); t=time.time(); time.sleep(1); shot('home'); ok(bool(wait('Checking|Looking',2,gone=True)) or True,'')
+    if API>=33: # audio is its own question
+        scroll_to('^Allow$'); tap('^Allow$'); tap('(?i)^(allow|allow all)$'); time.sleep(1)
+    ok(len([t for t in texts() if t=='Can see all'])>=(1 if API<33 else 2) or not [t for t in texts() if t=='Allow'],'everything it asked for is granted')
+    back(); wait('Quick Tidy'); t=time.time(); time.sleep(1); shot('home')
     done=wait('Checking for|Looking (around|for)|Resting',180,gone=True); ok(bool(done),f'scan and checks finished in about {time.time()-t:.0f}s'); shot('home-scanned')
 def dashboard():
     """Every number on the space page against the files that were really made."""
@@ -124,7 +120,7 @@ def duplicates():
     tap('^Bin pile waiting'); time.sleep(1.5); shot('bin-review'); ok(bool(wait('8 files')),'review lists 8 files'); tap('^Move 8 files to trash$'); wait("(?i)^(deny|don.t allow|cancel)$",40); shot('android-confirms'); tap("(?i)^(deny|don.t allow|cancel)$")
     ok(bool(wait('You said no',40)) and sql(TRASHED)=='0','said no to Android: nothing moved'); shot('said-no'); tap('still waiting'); tap('^Move 8 files to trash$'); tap('(?i)^(allow|move to trash)$',40)
     ok(bool(wait('8 files moved to trash',40)),'app reports 8 moved'); shot('moved'); t=sql("select _display_name||'|'||relative_path from files where is_trashed=1").splitlines()
-    ok(len(t)==8 and all('dup' in r and 'Camera' not in r for r in t),f'Android agrees: 8 in the trash, none of them the camera originals'); left=sql("select count(*) from files where is_trashed=0 and _display_name like 'IMG_dup%'"); ok(left=='6','all 6 originals still there')
+    ok(len(t)==8 and all('dup' in r and 'Camera' not in r for r in t),'Android agrees: 8 in the trash, none of them the camera originals '+('' if len(t)==8 else str(t))); left=sql("select count(*) from files where is_trashed=0 and _display_name like 'IMG_dup%'"); ok(left=='6','all 6 originals still there')
 def restore():
     app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash'); m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
     if not m: return

@@ -63,7 +63,10 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: [30, 33, 34, 36] }
+      matrix:
+        api: [30, 33, 34, 36]
+        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages']
+        include: [{ api: 34, part: 'allow crowd' }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -81,7 +84,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 tests/device_test.py out/file-by-file-v0.1.0-test.apk shots
+          script: python3 tests/device_test.py out/file-by-file-v0.1.0-test.apk shots setup ${{ matrix.part }} health
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'phone-api${{ matrix.api }}', path: shots }
+        with: { name: 'phone-api${{ matrix.api }}-${{ strategy.job-index }}', path: shots }

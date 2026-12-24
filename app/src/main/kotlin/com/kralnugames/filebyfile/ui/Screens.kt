@@ -164,8 +164,10 @@ import com.kralnugames.filebyfile.data.*
     Page("What File by File can see") {
         T("You choose. Everything here can be changed or taken back at any time.", 17)
         if (new) {
-            Access("photo", "Photos", word(s.photos), "So File by File can find duplicate photos and show your real pictures on the floor.", s.photos) { ask("photos", "android.permission.READ_MEDIA_IMAGES", *sel) }
-            Access("play", "Videos", word(s.videos), "So it can find the big videos eating your storage. Android often asks about photos and videos together.", s.videos) { ask("videos", "android.permission.READ_MEDIA_VIDEO", *sel) }
+            // Android shows one question for both, so asking for one alone would quietly leave the other out.
+            val both = if (s.photos == s.videos) s.photos else Access.SOME
+            Access("photo", "Photos and videos", if (s.photos == s.videos) word(both) else "Can see ${if (s.photos == Access.ALL) "photos but not all videos" else "videos but not all photos"}",
+                "Photos: so File by File can find duplicate photos and show your real pictures on the floor.\nVideos: so it can find the big videos eating your storage.\nAndroid asks about both together.", both) { ask("media", "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", *sel) }
             Access("note", "Audio", word(s.audio), "So it can count music, recordings and voice notes, and let you sort them.", s.audio) { ask("audio", "android.permission.READ_MEDIA_AUDIO") }
         } else Access("photo", "Photos, videos and audio", word(s.photos), "So File by File can find duplicate photos, show your real pictures on the floor, and find the big videos eating your storage. This version of Android asks about all three at once.", s.photos) { ask("media", old) }
         Card { Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic("folder"); T("Folders and documents", 20) }
