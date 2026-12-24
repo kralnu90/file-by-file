@@ -13,8 +13,11 @@ data class SavedSession(val id: Long, val mode: Mode, val started: Long, val end
 data class TrashEvent(val at: Long, val session: Long, val count: Int, val size: Long, val permanent: Boolean)
 data class HistoryRow(val session: SavedSession, val kept: Int, val binned: Int, val later: Int, val trashed: Int, val trashedSize: Long, val usedThen: Long)
 
+/** A file that went to the trash: its address then, and where it lived, because Android can give it a new address. */
+data class TrashNote(val id: String, val size: Long, val at: Long, val name: String?, val folder: String?)
+
 /** Everything the app remembers, on this phone only. All writes go through one queue, in order. */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 1), DecisionStore {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 2), DecisionStore {
     private val queue = Executors.newSingleThreadExecutor { Thread(it, "db") }
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -29,10 +32,10 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 1), Decisi
         "CREATE TABLE session(id INTEGER PRIMARY KEY, mode INT, started INT, ended INT, recent INT, before TEXT, used INT)",
         "CREATE TABLE tile(session INT, seq INT, wave INT, ids TEXT, keeper TEXT, slot INT, PRIMARY KEY(session, seq))",
         "CREATE TABLE tally(session INT, pile INT, id TEXT, PRIMARY KEY(session, id))",
-        "CREATE TABLE trashed(id TEXT PRIMARY KEY, size INT, at INT)",
+        "CREATE TABLE trashed(id TEXT PRIMARY KEY, size INT, at INT, name TEXT, folder TEXT)",
         "CREATE TABLE event(at INT, session INT, count INT, size INT, permanent INT)",
     ).forEach(d::execSQL)
-    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) {}
+    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) { if (from < 2) listOf("name", "folder").forEach { d.execSQL("ALTER TABLE trashed ADD COLUMN $it TEXT") } }
 
     private fun write(block: SQLiteDatabase.() -> Unit) { queue.execute { writableDatabase.run { beginTransaction(); try { block(); setTransactionSuccessful() } finally { endTransaction() } } } }
     /** Waits for everything queued so far to reach the disk. */
@@ -97,8 +100,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 1), Decisi
         HistoryRow(session(), getInt(6), getInt(7), getInt(8), getInt(9), getLong(10), getLong(11)) }
 
     // ---- trash log ----
-    fun logTrash(e: TrashEvent, files: List<FileItem>) = write { put("event", "at" to e.at, "session" to e.session, "count" to e.count, "size" to e.size, "permanent" to e.permanent); if (!e.permanent) files.forEach { put("trashed", "id" to it.id, "size" to it.size, "at" to e.at) } }
+    fun logTrash(e: TrashEvent, files: List<FileItem>) = write { put("event", "at" to e.at, "session" to e.session, "count" to e.count, "size" to e.size, "permanent" to e.permanent); if (!e.permanent) files.forEach { trashedRow(it, e.at) } }
+    private fun SQLiteDatabase.trashedRow(f: FileItem, at: Long) = put("trashed", "id" to f.id, "size" to f.size, "at" to at, "name" to f.name, "folder" to f.folder)
     fun trashedIds() = rows("SELECT id FROM trashed ORDER BY at DESC, size DESC") { getString(0) }
+    /** Everything put in the trash and not yet seen to come out. Name and folder are empty for ones from before they were kept. */
+    fun trashed() = rows("SELECT id,size,at,name,folder FROM trashed ORDER BY at DESC, size DESC") { TrashNote(getString(0), getLong(1), getLong(2), str(3), str(4)) }
+    fun retrash(old: TrashNote, now: FileItem) = write { delete("trashed", "id=?", arrayOf(old.id)); trashedRow(now, old.at) }
     fun untrash(ids: Collection<String>) = write { ids.forEach { delete("trashed", "id=?", arrayOf(it)) } }
 
     // ---- starting over. None of this touches a real file. ----

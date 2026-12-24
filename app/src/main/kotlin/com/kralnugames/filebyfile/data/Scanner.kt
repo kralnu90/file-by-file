@@ -84,6 +84,23 @@ class Scanner(private val ctx: Context) {
             query("${FileColumns._ID} IN (${l.joinToString(",")})", MediaStore.MATCH_ONLY, each = { f, c -> put(f.id, f to c.getLong(c.getColumnIndexOrThrow(FileColumns.DATE_EXPIRES)) * 1000) }) {} }
     }
 
+    /**
+     * Finds files by where they live, for when Android has given them a new address (it does when it rebuilds its list).
+     * Same folder, name and size, or it isn't the same file. The answer goes by the old address.
+     */
+    fun byPlace(notes: Collection<TrashNote>, trashed: Boolean): Map<String, Pair<FileItem, Long>> = HashMap<String, Pair<FileItem, Long>>().apply {
+        notes.filter { it.name != null && it.folder != null }.groupBy { it.folder!! }.forEach { (folder, l) ->
+            val there = HashMap<Pair<String, Long>, Pair<FileItem, Long>>()
+            query("${FileColumns.RELATIVE_PATH} = '${(folder + "/").replace("'", "''")}'", if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE, each = { f, c -> there[f.name to f.size] = f to c.getLong(c.getColumnIndexOrThrow(FileColumns.DATE_EXPIRES)) * 1000 }) {}
+            l.forEach { n -> there[n.name!! to n.size]?.let { put(n.id, it) } }
+        }
+    }
+    /** Which of these are in the trash, whatever Android calls them now. Keyed by the address they had. */
+    fun findInTrash(files: List<FileItem>): Map<String, FileItem> { val t = inTrash(files.map { it.id }); return t.mapValues { it.value.first } + byPlace(files.filter { it.id !in t }.map(::note), true).mapValues { it.value.first } }
+    /** Which of these are back in place. */
+    fun findInPlace(files: List<FileItem>): Set<String> { val t = fresh(files).keys; return t + byPlace(files.filter { it.id !in t }.map(::note), false).keys }
+    private fun note(f: FileItem) = TrashNote(f.id, f.size, 0, f.name, f.folder)
+
     private fun query(where: String, trashed: Int, onFound: (List<FileItem>) -> Unit) = query(where, trashed, { _, _ -> }, onFound)
     private fun query(where: String, trashed: Int, each: (FileItem, Cursor) -> Unit, onFound: (List<FileItem>) -> Unit): List<FileItem> = askAndroid {
         val args = Bundle().apply { putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, where); putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, trashed) }
@@ -133,7 +150,7 @@ class Scanner(private val ctx: Context) {
 
     companion object {
         const val VOLUME = MediaStore.VOLUME_EXTERNAL_PRIMARY
-        private const val FILES = "content://media/$VOLUME/file/"
+        internal const val FILES = "content://media/$VOLUME/file/"
         /** All-files access. Tests swap this out. */
         internal var everything: () -> Boolean = { android.os.Environment.isExternalStorageManager() }
         const val EXTERNAL = "com.android.externalstorage.documents"

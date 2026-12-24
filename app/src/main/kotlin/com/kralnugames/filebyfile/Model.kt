@@ -211,48 +211,58 @@ class Model(private val app: Application) {
         val permanent = way == Way.FOR_GOOD
         if (busy != null || trashJob?.isActive == true) return
         val wasScanning = scan.stage != Stage.IDLE; if (wasScanning) stopScan()
+        var stale = false
         trashJob = scope.launch {
             busy = "Checking every file once more…"
             try {
                 val shas = shown.files.mapNotNull { lib.analysis[it.id]?.sha256 }.toSet()
                 val asked = shown.files + lib.files.filter { lib.analysis[it.id]?.sha256 in shas }
                 val fresh = withContext(Dispatchers.IO) { scanner.fresh(asked.distinctBy { it.id }) }
-                val go = when (val a = withContext(Dispatchers.Default) { TrashGate.approve(shown, lib, way, understood) { fresh[it.id] } }) { is Approval.No -> { message = a.why; return@launch }; is Approval.Go -> a }
-                val before = withContext(Dispatchers.IO) { scanner.totals() }; val moved = ArrayList<FileItem>(); val failed = ArrayList(go.held); var no = false
+                val go = when (val a = withContext(Dispatchers.Default) { TrashGate.approve(shown, lib, way, understood) { fresh[it.id] } }) { is Approval.No -> { message = a.why; stale = true; return@launch }; is Approval.Go -> a }
+                val before = withContext(Dispatchers.IO) { scanner.totals() }; val moved = ArrayList<FileItem>(); val nowAt = ArrayList<FileItem>(); val failed = ArrayList(go.held); var no = false
                 if (permanent) {
                     busy = "Deleting…"
                     withContext(Dispatchers.IO) { go.plan.files.forEach { f -> mover.deleteForGood(go.plan, f)
                         try { if (f.id in scanner.fresh(listOf(f))) failed += Held(f, "Its folder wouldn't let go of it.") else moved += f } catch (e: NoAnswer) { failed += Held(f, UNSURE) } } }
                 } else if (way == Way.UNASKED) {
                     busy = "Moving to the trash…"
-                    val t = try { withContext(Dispatchers.IO) { go.plan.files.forEach { mover.trashUnasked(go.plan, it) }; scanner.inTrash(go.plan.files.map { it.id }) } } catch (e: NoAnswer) { null }
-                    go.plan.files.forEach { f -> if (t == null) failed += Held(f, UNSURE) else if (f.id in t) moved += f else failed += Held(f, "Android didn't move it.") }
+                    val t = try { withContext(Dispatchers.IO) { go.plan.files.forEach { mover.trashUnasked(go.plan, it) }; scanner.findInTrash(go.plan.files) } } catch (e: NoAnswer) { null }
+                    go.plan.files.forEach { f -> if (t == null) failed += Held(f, UNSURE) else if (f.id in t) { moved += f; nowAt += t.getValue(f.id) } else failed += Held(f, "Android didn't move it.") }
                 } else for (i in go.plan.batches.indices) {
                     val batch = go.plan.batches[i]; busy = if (go.plan.batches.size > 1) "Part ${i + 1} of ${go.plan.batches.size}: waiting for Android…" else "Waiting for Android…"
                     val yes = confirm(withContext(Dispatchers.IO) { mover.trashRequest(go.plan, i) }); busy = "Checking what moved…"
                     // Ask Android about each file rather than trusting the button press.
-                    val t = try { withContext(Dispatchers.IO) { scanner.inTrash(batch.map { it.id }) } } catch (e: NoAnswer) { batch.forEach { failed += Held(it, UNSURE) }; break }
-                    batch.forEach { f -> if (f.id in t) moved += f else if (yes) failed += Held(f, "Android didn't move it.") }
+                    val t = try { withContext(Dispatchers.IO) { scanner.findInTrash(batch) } } catch (e: NoAnswer) { batch.forEach { failed += Held(it, UNSURE) }; break }
+                    batch.forEach { f -> if (f.id in t) { moved += f; nowAt += t.getValue(f.id) } else if (yes) failed += Held(f, "Android didn't move it.") }
                     if (!yes) { no = true; break }
                 }
-                if (moved.isNotEmpty()) { db.logTrash(TrashEvent(System.currentTimeMillis(), sessionId, moved.size, moved.sumOf { it.size }, permanent), moved); book.trashed(moved.map { it.id }) }
+                if (moved.isNotEmpty()) { db.logTrash(TrashEvent(System.currentTimeMillis(), sessionId, moved.size, moved.sumOf { it.size }, permanent), nowAt); book.trashed(moved.map { it.id }) }
                 totals = withContext(Dispatchers.IO) { scanner.totals() }
                 val gone = moved.mapTo(HashSet()) { it.id }; val files = lib.files.filter { it.id !in gone }; db.saveFiles(files); rebuild(files); refreshHistory(); refreshTrash()
                 report = MoveReport(if (permanent) emptyList() else moved, failed, if (permanent) moved else emptyList(), no, before.free, totals.free)
                 if (moved.isNotEmpty()) sound.play(Fx.DONE)
-            } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null; if (wasScanning || report?.failed?.any { it.why == UNSURE } == true) startScan() }
+            } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null; if (wasScanning || stale || report?.failed?.any { it.why == UNSURE } == true) startScan() }
         }
     }
-    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t && scanner.canAsk(it) }); ids.mapNotNull { t[it] } } } catch (e: NoAnswer) { message = NO_ANSWER } } }
+    /**
+     * What File by File trashed that's still in the trash. Not finding one isn't proof it has gone: Android may have given it a new address,
+     * or be busy. So a note is only dropped once the file is seen back in place, or is too old for Android to still have it.
+     */
+    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) {
+        db.flush(); val notes = db.trashed(); val t = HashMap(scanner.inTrash(notes.map { it.id })); val lost = notes.filter { it.id !in t && scanner.canAsk(it.id) }
+        if (lost.isNotEmpty()) { val moved = scanner.byPlace(lost, true); lost.forEach { n -> moved[n.id]?.let { t[n.id] = it; db.retrash(n, it.first) } }
+            val back = scanner.fresh(lost.filter { it.id !in moved }.map { FileItem(it.id, if (it.id.startsWith(Scanner.FILES)) Source.FILE else Source.MEDIA, FileType.OTHER, "", "", it.size, 0) }).keys
+            db.untrash(lost.filter { it.id !in moved && (it.id in back || System.currentTimeMillis() - it.at > 40 * DAY_MS) }.map { it.id }) }
+        notes.mapNotNull { t[it.id] } } } catch (e: NoAnswer) { message = NO_ANSWER } } }
     fun restore(files: List<FileItem>) {
         if (files.isEmpty() || busy != null) return
         trashJob = scope.launch { busy = "Waiting for Android…"; try {
             var back = 0; var lost = 0
             val (unasked, asked) = files.partition { it.source == Source.FILE }
-            if (unasked.isNotEmpty()) { val here = withContext(Dispatchers.IO) { unasked.forEach { mover.restoreUnasked(it) }; scanner.fresh(unasked) }; val b = unasked.filter { it.id in here }; back += b.size; lost += unasked.size - b.size; db.untrash(b.map { it.id }) }
+            if (unasked.isNotEmpty()) { val here = withContext(Dispatchers.IO) { unasked.forEach { mover.restoreUnasked(it) }; scanner.findInPlace(unasked) }; val b = unasked.filter { it.id in here }; back += b.size; lost += unasked.size - b.size; db.untrash(b.map { it.id }) }
             for (l in asked.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); 
                 // Only files Android shows back in place count. One that has merely dropped off the trash list might be anywhere.
-                val here = withContext(Dispatchers.IO) { scanner.fresh(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
+                val here = withContext(Dispatchers.IO) { scanner.findInPlace(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
             message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in the trash of your gallery or files app." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
         } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
     }
