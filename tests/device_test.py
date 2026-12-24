@@ -90,8 +90,17 @@ def setup(again=2):
         if storage(): break
         time.sleep(3)
     if not (WORK/'expected.json').exists(): subprocess.run([sys.executable,str(HERE/'make_files.py'),str(WORK)],check=True)
-    if API>=36: sh('settings put global auto_time 0'); now=time.time(); print('     clock:',sh(f'date @{int(now)-300*86400}').strip())
     sh('rm -rf /sdcard/DCIM/* /sdcard/Pictures/* /sdcard/Download/* /sdcard/Documents/* /sdcard/Movies/* /sdcard/Music/*')
+    behind=lambda: time.time()-int(sh('date +%s').strip() or 0)
+    if API>=36:
+        # Android keeps its record of a file that comes back under the same name, old date and all, so let it notice they've gone first
+        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60)
+        except subprocess.TimeoutExpired: pass
+        sh('settings put global auto_time 0; cmd time_detector set_auto_detection_enabled false')
+        for _ in range(6): # something may still put the clock right, so only go on once it has stayed back
+            sh(f'date @{int(time.time())-300*86400}'); time.sleep(4)
+            if behind()>200*86400: break
+        print(f'     clock is {behind()/86400:.0f} days behind before copying')
     for d in ('DCIM','Pictures','Download','Documents','Movies','Music'): adb('push',str(WORK/d),'/sdcard/')
     n=0
     for _ in range(6): # a freshly started phone may not have its media service up yet
@@ -100,7 +109,7 @@ def setup(again=2):
         if n>=80: break
         if _==2: print('     storage never came up, so restarting Android'); android(False); android(True)
         time.sleep(8)
-    if API>=36: print('     clock:',sh(f'date @{int(time.time())}').strip())
+    if API>=36: print(f'     clock was {behind()/86400:.0f} days behind after copying, now put right:',sh(f'date @{int(time.time())}').strip())
     new=lambda: listed(f'media_type in (1,2,3) and _size>0 and date_added>{int(time.time())-40*86400}')
     if API>=36:
         k=new()
