@@ -90,25 +90,27 @@ def setup():
         if storage(): break
         time.sleep(3)
     if not (WORK/'expected.json').exists(): subprocess.run([sys.executable,str(HERE/'make_files.py'),str(WORK)],check=True)
+    if API>=36: sh('settings put global auto_time 0'); now=time.time(); print('     clock:',sh(f'date @{int(now)-300*86400}').strip())
     sh('rm -rf /sdcard/DCIM/* /sdcard/Pictures/* /sdcard/Download/* /sdcard/Documents/* /sdcard/Movies/* /sdcard/Music/*')
     for d in ('DCIM','Pictures','Download','Documents','Movies','Music'): adb('push',str(WORK/d),'/sdcard/')
     n=0
     for _ in range(6): # a freshly started phone may not have its media service up yet
-        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=int(sql("select count(*) from files where media_type in (1,2,3) and _size>0") or 0)
+        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=listed('media_type in (1,2,3) and _size>0') if API>=36 else int(sql("select count(*) from files where media_type in (1,2,3) and _size>0") or 0)
         except (subprocess.TimeoutExpired,ValueError): pass
         if n>=80: break
         if _==2: print('     storage never came up, so restarting Android'); android(False); android(True)
         time.sleep(8)
+    if API>=36: print('     clock:',sh(f'date @{int(time.time())}').strip())
     ok(n>=80,f'Android has listed the test files: {n}'); backdate()
     ok('Success' in adb('install','-r',APK),f'installs on API {API}')
+def listed(where): return sh(f'content query --uri content://media/external/file --projection _id --where "{where}" 2>&1',60).count('Row:')
 def backdate():
     """Files copied in just now all count as added today. Give them the dates they pretend to have, and mark the favourites."""
+    if API>=36: # editing its database kills Android 16's media service, so the clock was turned back instead and favourites are set through Android
+        print(sh("for n in 1 2 3 4 5 6; do content update --uri content://media/external/images/media --bind is_favorite:i:1 --where \"_display_name like 'IMG_fav%'\" 2>&1 && break; sleep 3; done").strip()[:300]); ok(listed("is_favorite=1")==3,f"three gallery favourites set: {listed('is_favorite=1')}"); return
     names=sql("select name from sqlite_master where type='trigger' and tbl_name='files'").split(); trig=sql("select replace(sql,char(10),' ')||';' from sqlite_master where type='trigger' and tbl_name='files'")
     f=SHOTS/'fix.sql'; f.write_text('begin;'+''.join(f'drop trigger {n};' for n in names)+"update files set date_added=date_modified;update files set is_favorite=1 where _display_name like 'IMG_fav%';"+trig+'commit;'); adb('push',str(f),'/data/local/tmp/fix.sql'); f.unlink()
-    db=media(); safe=API>=36   # Android 16's media service has died of disk errors after being edited while it ran
-    if safe: android(False)
-    print(sh(f'sqlite3 {db} < /data/local/tmp/fix.sql 2>&1').strip())
-    if safe: android(True)
+    print(sh(f'sqlite3 {media()} < /data/local/tmp/fix.sql 2>&1').strip())
     ok(sql("select count(*) from files where is_favorite=1")=='3','three gallery favourites set')
 
 def deny():
@@ -174,7 +176,7 @@ def restore():
         m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
         if not m: return
         xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash')
-        if n!=left: print('     on disk:',trashed(),'| in the index:',sql("select _id,is_trashed,_data from files where _data like '%_dup%'").replace('\n',' ')[:900],'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x]); time.sleep(5.5)
+        if n!=left: print('     on disk:',trashed(),'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x]); time.sleep(5.5)
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])
