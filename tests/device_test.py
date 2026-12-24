@@ -51,10 +51,13 @@ def where():
 def size(): w,h=map(int,re.findall(r'(\d+)x(\d+)',sh('wm size'))[-1]); return w,h
 def scroll(up=1): w,h=size(); sh(f'input swipe {w//2} {int(h*.7)} {w//2} {int(h*.32)} 400'); time.sleep(.8)
 def scroll_to(rx,tries=9):
+    """Until it's in view and clear of Android's own bar at the bottom, which would take the tap. The end of a list can't scroll further, so stop once nothing moves."""
+    last=None
     for _ in range(tries):
-        m=[(t,b) for t,b,_ in nodes() if t and re.search(rx,t)]
-        if m and m[0][1][3]-m[0][1][1]>8: return m[0]
-        scroll()
+        m=[(t,b) for t,b,_ in nodes() if t and re.search(rx,t)]; m=m[0] if m and m[0][1][3]-m[0][1][1]>8 else None
+        if m and (mid(m[1])[1]<size()[1]-220 or m[1]==last): return m
+        last=m and m[1]; scroll()
+    return m
 def back(): sh('input keyevent 4'); time.sleep(.8)
 def media(): # Google's own images keep the media index under another name
     p='/data/data/com.google.android.providers.media.module/databases/external.db'; return p if 'external.db' in sh(f'ls {p} 2>/dev/null') else '/data/data/com.android.providers.media.module/databases/external.db'
@@ -320,7 +323,9 @@ def everything():
     app(); wait('Checking for|Looking (around|for)',60,gone=True); rows=mine('select name from file where source=2 order by name').split(); print('     now sees:',rows)
     ok('plans.zip' in rows and all(f'bill_{i}.pdf' in rows for i in range(3)),'sees the zip and the PDFs'); ok(not [r for r in rows if r in ('chat.db.crypt14','notes.pdf','secret.pdf')],'leaves the chat backup, the app folder and the hidden file alone')
     ok(mine("select count(*) from file where folder='Documents/Bills'")==str(len(sh('ls /sdcard/Documents/Bills').split())),'nothing in Bills counted twice')
-    before=trashed(); tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_2.pdf$'); ok(bool(m),'the PDF is under old documents'+('' if m else f': {texts()}')); xy(mid(m[1])); tap('^Bin$'); time.sleep(1); ok(bool(wait('go to trash first')),'says it goes to the trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
+    before=trashed(); tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_2.pdf$'); ok(bool(m),'the PDF is under old documents'+('' if m else f': {texts()}'))
+    if not m: where(); return
+    xy(mid(m[1])); tap('^Bin$'); time.sleep(1); ok(bool(wait('go to trash first')),'says it goes to the trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
     there=lambda: 'bill_2.pdf' in sh('ls /sdcard/Documents/Bills').split(); tap('^Bin pile waiting'); time.sleep(1); shot('bin-other-files'); ok(not [t for t in texts() if 'for good' in t],'nothing about deleting for good'); tap('^Move 1 other file to trash'); time.sleep(1); shot('other-files-question')
     tap('^Move 1 to trash$'); time.sleep(1.5); ok(there() and trashed()==before,'the button does nothing until the box is ticked'); size0=sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]; tap("^I've checked them"); tap('^Move 1 to trash$'); ok(bool(wait('1 file moved to trash',30)),'app reports 1 moved'); shot('other-file-moved')
     ok(not there() and trashed()==sorted(before+['bill_2.pdf']),f"it is in Android's own trash on the disk, not deleted: {trashed()}")
