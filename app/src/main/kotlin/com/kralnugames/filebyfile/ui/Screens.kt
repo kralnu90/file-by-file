@@ -173,7 +173,7 @@ import com.kralnugames.filebyfile.data.*
         Card { Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Ic("folder"); T("Folders and documents", 20) }
             T("Pick a folder and File by File can tidy inside it. It cannot see folders you don't pick.", 16)
             s.folders.take(12).forEach { g -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(g.label, 16, 0xFF5B4660, modifier = Modifier.weight(1f), lines = 2); Btn("Stop sharing", size = 14) { m.dropGrant(g) } } }; if (s.folders.size > 12) T("…and ${s.folders.size - 12} more.", 15, 0xFF5B4660)
-            Btn("Pick a folder", "folder", Modifier.fillMaxWidth()) { tree.launch(null) }
+            Btn("Pick a folder", "folder", Modifier.fillMaxWidth()) { tree.launch(android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")) }
             T("Android won't let any app open the whole Download folder. You can still pick files inside it: hold one, then Select all.", 16)
             Btn("Pick files from Download", "bucket", Modifier.fillMaxWidth()) { docs.launch(arrayOf("*/*")) }
             T("Files shared this way have no trash. Binning them means deleting for good, so you're always asked separately.", 15, 0xFFA02A42) }

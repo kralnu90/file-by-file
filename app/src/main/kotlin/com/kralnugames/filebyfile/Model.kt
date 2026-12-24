@@ -116,7 +116,7 @@ class Model(private val app: Application) {
                 prefs.edit { putLong("scanAt", at); putString("generation", gen) }; rebuild(files)
                 scan = scan.copy(stage = Stage.HASHING, at = at, hashesLeft = analyser.toHash(files).size, looksLeft = analyser.toLook(files).size)
                 var shown = System.currentTimeMillis()
-                val step: suspend (Int, Int) -> Unit = { n, of -> rest(); val t = System.currentTimeMillis(); withContext(Dispatchers.Main) { if (n % 5 == 0 || of < 50) scan = scan.copy(done = n, total = of); if (t - shown > 4000) { shown = t; rebuild() } } }
+                val step: suspend (Int, Int) -> Unit = { n, of -> rest(); val t = System.currentTimeMillis(); if (n % 10 == 0 || of < 50 || t - shown > 4000) withContext(Dispatchers.Main) { scan = scan.copy(done = n, total = of); if (t - shown > 4000) { shown = t; rebuild() } } }
                 withContext(Dispatchers.IO) { analyser.hash(files, step) }; rebuild()
                 scan = scan.copy(stage = Stage.LOOKING, done = 0, total = 0, hashesLeft = 0)
                 withContext(Dispatchers.IO) { analyser.look(files, step) }; rebuild()
@@ -124,10 +124,13 @@ class Model(private val app: Application) {
             } catch (e: SecurityException) { scan = scan.copy(stage = Stage.IDLE, stopped = true); sight = scanner.sight() }
         }
     }
+    private var restedAt = 0L
     private suspend fun rest() {
         currentCoroutineContext().ensureActive(); visible.first { it }
+        val t = System.currentTimeMillis(); if (!scan.paused && t - restedAt < 1500) return // asking about battery and heat for every file would cost more than reading it
         while (true) { val why = analyser.tired(); if (why == null && !scan.paused) break; withContext(Dispatchers.Main) { if (scan.resting != why) scan = scan.copy(resting = why) }; delay(if (scan.paused) 250 else 5000) }
         if (scan.resting != null) withContext(Dispatchers.Main) { scan = scan.copy(resting = null) }
+        restedAt = System.currentTimeMillis()
     }
     fun pauseScan(p: Boolean) { scan = scan.copy(paused = p) }
     /** Keeps whatever was found. The dashboard says what hasn't been checked. */

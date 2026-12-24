@@ -31,8 +31,14 @@ def wait(rx,secs=60,gone=False):
         time.sleep(.5)
 def tap(rx,secs=20):
     m=wait(rx,secs)
-    if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); raise SystemExit(1)
-    xy(mid(m[1])); return m[0]
+    if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); where(); raise SystemExit(1)
+    LAST[:]=[m[0],m[1]]; xy(mid(m[1])); return m[0]
+LAST=[]
+def where():
+    """What was in the way when a tap seems to have done nothing."""
+    print('     last tap:',LAST,'screen',size()); w=sh('dumpsys window windows'); print('     windows:',' '.join(re.findall(r'Window #\d+ Window\{\S+ \S+ ([^}]+)\}',w))[:400]); print('     focus:',sh('dumpsys window | grep mCurrentFocus').strip()[:120])
+    if LAST:
+        x,y=mid(LAST[1]); i=sh('dumpsys input'); print('     touchable there:',[(n[-60:],r) for n,r in re.findall(r"name='?([^,'\n]+)'?,[^\n]*?touchableRegion=(\S+?),",i) if any(int(a)<=x<int(c) and int(b)<=y<int(d) for a,b,c,d in re.findall(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]',r))][:6])
 def size(): w,h=map(int,re.findall(r'(\d+)x(\d+)',sh('wm size'))[-1]); return w,h
 def scroll(up=1): w,h=size(); sh(f'input swipe {w//2} {int(h*.7)} {w//2} {int(h*.32)} 400'); time.sleep(.8)
 def scroll_to(rx,tries=9):
@@ -41,9 +47,11 @@ def scroll_to(rx,tries=9):
         if m and m[0][1][3]-m[0][1][1]>8: return m[0]
         scroll()
 def back(): sh('input keyevent 4'); time.sleep(.8)
-def sql(q,db='/data/data/com.android.providers.media.module/databases/external.db'): return sh(f'sqlite3 {db} "{q}"').strip()
+def media(): # Google's own images keep the media index under another name
+    p='/data/data/com.google.android.providers.media.module/databases/external.db'; return p if 'external.db' in sh(f'ls {p} 2>/dev/null') else '/data/data/com.android.providers.media.module/databases/external.db'
+def sql(q,db=None): db=db or media(); return sh(f'sqlite3 {db} "{q}"').strip()
 def mine(q): return sql(q,f'/data/data/{PKG}/databases/filebyfile.db')
-def app(): stop(); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); wait('Your phone is',20); time.sleep(.6)
+def app(): stop(); sh('am force-stop com.android.documentsui; am force-stop com.google.android.documentsui'); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); wait('Your phone is',20); time.sleep(.6)
 def stop(): sh(f'am force-stop {PKG}'); time.sleep(.4)
 API=int(sh('getprop ro.build.version.sdk') or 0)
 exp=lambda: json.loads((WORK/'expected.json').read_text())
@@ -68,7 +76,7 @@ def backdate():
     """Files copied in just now all count as added today. Give them the dates they pretend to have, and mark the favourites."""
     names=sql("select name from sqlite_master where type='trigger' and tbl_name='files'").split(); trig=sql("select replace(sql,char(10),' ')||';' from sqlite_master where type='trigger' and tbl_name='files'")
     f=SHOTS/'fix.sql'; f.write_text('begin;'+''.join(f'drop trigger {n};' for n in names)+"update files set date_added=date_modified;update files set is_favorite=1 where _display_name like 'IMG_fav%';"+trig+'commit;'); adb('push',str(f),'/data/local/tmp/fix.sql'); f.unlink()
-    print(sh('sqlite3 /data/data/com.android.providers.media.module/databases/external.db < /data/local/tmp/fix.sql 2>&1').strip())
+    print(sh(f'sqlite3 {media()} < /data/local/tmp/fix.sql 2>&1').strip())
     ok(sql("select count(*) from files where is_favorite=1")=='3','three gallery favourites set')
 
 def deny():
@@ -110,21 +118,21 @@ def buckets():
     s=e['screenshots']; ok([n('Screenshots older than a year'),n('Screenshots, 6 to 12 months old'),n('Screenshots from the last 6 months')]==[s['year'],s['mid'],s['new']],f"screenshots by age {s}")
     ok(got.get('Videos over 500 MB','').startswith('1 file · 620 MB'),'one boulder, 620 MB'); ok(got.get('Videos, 100 to 500 MB','').startswith('1 file · 140 MB'),'one big video, 140 MB')
     ok(n('Photos that might be blurry')==e['blurry'],f"blurry: made {e['blurry']}, found {n('Photos that might be blurry')}"); ok(n('Empty and tiny files')==1,'one empty file'); back()
-TRASHED="select count(*) from files where is_trashed=1"
+def trashed(): return sorted(re.sub(r'.*/\.trashed-\d+-','',l) for l in sh("find /data/media/0 -name '.trashed-*'").splitlines() if '.trashed-' in l)
 def duplicates():
     """Bin the spare copies, say no to Android, then yes, and look at what really happened."""
     e=exp(); app(); tap('^Buckets$'); 
     if not wait('^Exact duplicates$',4): scroll_to('^Exact duplicates$')
     tap('^Exact duplicates$'); time.sleep(2); x=texts(); ok('Keeping the camera original.' in x,'explains the copy it keeps'); shot('duplicates-bucket')
-    tap('^Bin$'); shot('duplicates-confirm'); tap('^Yes, bin 8$'); time.sleep(1); ok(sql(TRASHED)=='0','binning moves nothing by itself'); back(); back()
+    tap('^Bin$'); shot('duplicates-confirm'); tap('^Yes, bin 8$'); time.sleep(1); ok(not trashed(),'binning moves nothing by itself'); back(); back()
     tap('^Bin pile waiting'); time.sleep(1.5); shot('bin-review'); ok(bool(wait('8 files')),'review lists 8 files'); tap('^Move 8 files to trash$'); wait("(?i)^(deny|don.t allow|cancel)$",40); shot('android-confirms'); tap("(?i)^(deny|don.t allow|cancel)$")
-    ok(bool(wait('You said no',40)) and sql(TRASHED)=='0','said no to Android: nothing moved'); shot('said-no'); tap('still waiting'); tap('^Move 8 files to trash$'); tap('(?i)^(allow|move to trash)$',40)
-    ok(bool(wait('8 files moved to trash',40)),'app reports 8 moved'); shot('moved'); t=sql("select _display_name||'|'||relative_path from files where is_trashed=1").splitlines()
-    ok(len(t)==8 and all('dup' in r and 'Camera' not in r for r in t),'Android agrees: 8 in the trash, none of them the camera originals '+('' if len(t)==8 else str(t))); left=sql("select count(*) from files where is_trashed=0 and _display_name like 'IMG_dup%'"); ok(left=='6','all 6 originals still there')
+    ok(bool(wait('You said no',40)) and not trashed(),'said no to Android: nothing moved'); shot('said-no'); tap('still waiting'); tap('^Move 8 files to trash$'); tap('(?i)^(allow|move to trash)$',40)
+    ok(bool(wait('8 files moved to trash',40)),'app reports 8 moved'); shot('moved'); t=trashed(); cam=sh('ls -a /data/media/0/DCIM/Camera').split(); made=[r.split('/')[-1] for r in e['files'] if r.startswith('DCIM/Camera/')]
+    ok(len(t)==8 and all('dup' in r for r in t),f'the disk agrees: {len(t)} in the trash'); ok(not [n for n in made if n not in cam],f'all {len(made)} camera files still there, none of them trashed')
 def restore():
     app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash'); m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
     if not m: return
-    xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); ok(bool(wait('put back',30)),'one file put back'); ok(sql(TRASHED)=='7','Android agrees: 7 left in the trash'); back(); back()
+    xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); ok(bool(wait('put back',30)),'one file put back'); ok(len(trashed())==7,f'the disk agrees: {len(trashed())} left in the trash'); back(); back()
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])
@@ -168,6 +176,8 @@ def folder():
     """Share one folder by hand. It also holds a photo the gallery already knows, which must still count once."""
     app(); tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); scroll_to('^Pick a folder$'); tap('^Pick a folder$'); time.sleep(3); shot('android-picker')
     if not wait('^Documents$',5): tap('(?i)^show roots$'); time.sleep(1)
+    m=wait('^Documents$'); w,h=size()
+    if m[1][3]>h*.72: scroll()   # the picker's own bottom bar covers it
     tap('^Documents$'); time.sleep(1); tap('^Bills$'); time.sleep(1); tap('(?i)^use this folder$'); tap('(?i)^allow$'); time.sleep(4); wait('Documents/Bills'); shot('folder-shared'); sh('input keyevent 4'); time.sleep(1); back(); wait('Checking for|Looking (around|for)',60,gone=True)
     rows=mine("select source,count(*) from file where folder='Documents/Bills' group by source"); ok(rows=='0|1\n1|5'.replace('\\n','\n'),'Bills: 5 documents, and the photo inside it counted once: '+rows.replace('\n',' '))
     tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_3.pdf$'); xy(mid(m[1])); shot('documents'); tap('^Bin$'); shot('documents-warning'); ok(bool(wait('no trash')),'warns that this folder has no trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
@@ -183,10 +193,10 @@ def crowd():
     sql_fix=(lambda: None); names=sql("select count(*) from files where _data like '%/Crowd/C%'"); app(); t=time.time(); wait('Checking for|Looking (around|for)',8); shot('crowd-scanning')
     got=0
     while time.time()-t<150 and got<6000: got=int(mine("select count(*) from file where folder='DCIM/Crowd'") or 0); time.sleep(.3)
-    ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); left=int(mine('select count(*) from analysis where looked=1')); a=time.time(); time.sleep(15); now=int(mine('select count(*) from analysis where looked=1')); print(f'     lookalike check: {(now-left)/(time.time()-a):.0f} photos a second on this emulator')
-    tap('^Stop$') if wait('^Stop$',2) else None; time.sleep(1); r=wait('Carry on Big Mess',3); 
-    tap('Carry on Big Mess' if r else '^Big Mess$'); time.sleep(1)
-    if not r: tap('Include the last'); tap('^Start$')
+    ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); looked=lambda: int(mine('select count(*) from analysis where looked=1') or 0); left=looked(); a=time.time()
+    while looked()<=left and time.time()-a<90: time.sleep(.5)
+    print(f'     duplicate check of 1200 same-size candidates: {time.time()-a:.0f}s'); left=looked(); a=time.time(); time.sleep(12); print(f'     lookalike check: {(looked()-left)/(time.time()-a):.0f} photos a second on this emulator')
+    tap('Quick Tidy')
     time.sleep(4); shot('crowd-floor'); sh(f'dumpsys gfxinfo {PKG} reset'); w,h=size()
     for i in range(8):
         t=tiles(); p=mid(pick(t)[1]); q=pile(['Keep','Bin','Later'][i%3]); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 700'); time.sleep(1)
