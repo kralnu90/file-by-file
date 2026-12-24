@@ -15,6 +15,8 @@ class MainActivity : ComponentActivity() {
     private val model get() = (application as App).model
     private val confirm = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { model.answered(it.resultCode == Activity.RESULT_OK) }
 
+    private val remove = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.answered(it.resultCode == Activity.RESULT_OK) }
+
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.light(0, 0))
@@ -24,7 +26,7 @@ class MainActivity : ComponentActivity() {
             Screens(nav.now)
         } }
     }
-    override fun onStart() { super.onStart(); model.ask = { confirm.launch(IntentSenderRequest.Builder(it).build()) }; model.shown() }
+    override fun onStart() { super.onStart(); model.ask = { confirm.launch(IntentSenderRequest.Builder(it).build()) }; model.askApp = { remove.launch(it) }; model.shown() }
     override fun onStop() { super.onStop(); model.hidden() }
 }
 /** Outlives the activity, so turning the phone or changing text size doesn't lose your place. */

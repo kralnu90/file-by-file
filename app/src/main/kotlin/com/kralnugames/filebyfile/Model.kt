@@ -29,6 +29,9 @@ data class MoveReport(val moved: List<FileItem>, val failed: List<Held>, val del
 private const val NO_ANSWER = "Android's file service stopped answering. Give it a moment, then try again."
 private const val UNSURE = "Android stopped answering, so this couldn't be checked. The next scan will show where it is."
 
+/** [untouched] were never asked about, because the person stopped before reaching them. */
+data class AppReport(val gone: List<AppItem>, val failed: List<AppItem>, val untouched: List<AppItem>, val saidNo: Boolean, val freeBefore: Long, val freeAfter: Long)
+
 class Model(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val db = Db(app); val scanner = Scanner(app); val sound = Sound(app); val thumbs = Thumbs(app)
@@ -52,6 +55,11 @@ class Model(private val app: Application) {
     var report by mutableStateOf<MoveReport?>(null)
     var busy by mutableStateOf<String?>(null); private set
     var message by mutableStateOf<String?>(null)
+    /** Null until first looked at. Never holds system apps. */
+    var apps by mutableStateOf<List<AppItem>?>(null); private set
+    var canMeasure by mutableStateOf(false); private set
+    var appReport by mutableStateOf<AppReport?>(null)
+    internal var installed = Apps(app)
     val befores = HashMap<Long, String>()
 
     private lateinit var book: DecisionBook
@@ -61,6 +69,7 @@ class Model(private val app: Application) {
     private val visible = MutableStateFlow(false)
     /** Set by the activity: shows one of Android's own confirmations and says whether the answer was yes. */
     var ask: ((IntentSender) -> Unit)? = null
+    var askApp: ((Intent) -> Unit)? = null
     private var answer: CompletableDeferred<Boolean>? = null
 
     init { sound.on = settings.sound; scope.launch { load() } }
@@ -92,7 +101,7 @@ class Model(private val app: Application) {
     }
 
     // ---- coming and going ----
-    fun shown() { visible.value = true; if (ready) returned() }
+    fun shown() { visible.value = true; if (apps != null) refreshApps(); if (ready) returned() }
     fun hidden() { visible.value = false; scope.launch(Dispatchers.IO) { db.flush() } }
     /** Back on screen: catch up with anything that changed outside the app. */
     private fun returned() {
@@ -229,6 +238,27 @@ class Model(private val app: Application) {
                 val here = withContext(Dispatchers.IO) { scanner.fresh(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
             message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in your gallery's trash." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
         } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
+    }
+
+    // ---- apps ----
+    fun refreshApps() { scope.launch { val (can, l) = withContext(Dispatchers.IO) { installed.canMeasure() to AppGate.offered(installed.list(), app.packageName) }; canMeasure = can; apps = l } }
+    /** Asks Android about one app at a time, checks each has really gone, and stops at the first one that hasn't. */
+    fun uninstall(ticked: List<AppItem>, understood: Boolean) {
+        if (busy != null || trashJob?.isActive == true) return
+        trashJob = scope.launch {
+            busy = "Waiting for Android…"
+            try {
+                val plan = AppGate.approve(ticked, withContext(Dispatchers.IO) { installed.list() }, app.packageName, understood) ?: run { message = "There's nothing to uninstall."; return@launch }
+                val before = withContext(Dispatchers.IO) { scanner.totals() }.free; val gone = ArrayList<AppItem>(); val failed = ArrayList<AppItem>(); var no = false
+                for (a in plan.apps) {
+                    val d = CompletableDeferred<Boolean>(); answer = d; try { (askApp ?: break)(installed.request(plan, a)) } catch (e: android.content.ActivityNotFoundException) { d.complete(false) }
+                    val yes = d.await(); var here = withContext(Dispatchers.IO) { installed.isInstalled(a.pkg) }
+                    var tries = 0; while (here && yes && tries++ < 20) { delay(250); here = withContext(Dispatchers.IO) { installed.isInstalled(a.pkg) } }
+                    if (here) { failed += a; no = !yes; break } else gone += a
+                }
+                totals = withContext(Dispatchers.IO) { scanner.totals() }; appReport = AppReport(gone, failed, plan.apps - gone.toSet() - failed.toSet(), no, before, totals.free); if (gone.isNotEmpty()) { sound.play(Fx.DONE); changed() }
+            } finally { busy = null; refreshApps() }
+        }
     }
 
     // ---- settings ----

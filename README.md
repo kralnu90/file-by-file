@@ -4,10 +4,11 @@ A real phone-cleaning app with a game's manners, by [Kralnu Games](https://kraln
 
 - Real files, real sizes, real percentages. What the app can't see, it says it can't see.
 - Nothing moves until you've reviewed the bin *and* said yes to Android.
+- Lists the apps you installed, and uninstalls the ones you pick. System apps are left alone.
 - No internet permission, no accounts, no ads, no tracking.
 - Android 11 or newer. Sibling to [Brick by Brick](https://github.com/kralnu90/brick-by-brick).
 
-Status: v0.1.0, a personal build for testing. Not on the Play Store and not announced.
+Status: v0.2.0, a personal build for testing. Not on the Play Store and not announced.
 
 ## Building it
 

@@ -250,6 +250,29 @@ def crowd():
         t=tiles(); p=mid(pick(t)[1]); q=pile(['Keep','Bin','Later'][i%3]); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 700'); time.sleep(1)
     g=sh(f'dumpsys gfxinfo {PKG}'); print('     while dragging:',', '.join(x.strip() for x in g.splitlines() if re.search(r'Total frames|Janky frames:|50th|90th',x))[:300]); print('     memory:',re.sub(r'\s+',' ',(re.search(r'TOTAL PSS:\s+\d+',sh(f'dumpsys meminfo {PKG}')) or ['?'])[0]),'KB')
     ok(len(tiles())<=54,f'{len(tiles())} tiles drawn for {mine("select count(*) from tile")} waiting')
+def make_app(pkg,label):
+    """A real, empty, installable app, signed with a key that is thrown away."""
+    d=WORK.parent/'fbf-test-apps'; d.mkdir(exist_ok=True); sdk=pathlib.Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+    v=lambda p:[int(x) for x in re.findall(r'\d+',p.name)]; bt=max((p for p in (sdk/'build-tools').iterdir() if (p/'aapt2').exists()),key=v); jar=max((p for p in (sdk/'platforms').iterdir() if (p/'android.jar').exists()),key=v)/'android.jar'
+    run=lambda *a: subprocess.run([str(x) for x in a],check=True,capture_output=True); key=d/'once.jks'; m=d/'AndroidManifest.xml'; out=d/f'{pkg}.apk'
+    if not key.exists(): run('keytool','-genkeypair','-keystore',key,'-storepass','throwaway','-alias','once','-keyalg','RSA','-validity','2','-dname','CN=test')
+    m.write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}"><application android:hasCode="false" android:label="{label}"><activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>')
+    run(bt/'aapt2','link','-I',jar,'--manifest',m,'--min-sdk-version','30','--target-sdk-version','34','-o',out); run(bt/'apksigner','sign','--ks',key,'--ks-pass','pass:throwaway',out); r=adb('install','-r',str(out)); ok('Success' in r,f'installed the test app {label}')
+def apps():
+    """Uninstalling, using three empty apps made a moment ago. Nothing else on the phone may change."""
+    mk={'com.example.sparegame':'Spare Game','com.example.oldtorch':'Old Torch','com.example.keepme':'Keep Me'}
+    for p,l in mk.items(): make_app(p,l)
+    have=lambda: set(sh('pm list packages').split()); start=have(); sh(f'appops set {PKG} GET_USAGE_STATS default')
+    app(); tap('^Apps$'); ok(bool(wait('Spare Game')),'lists the apps that were installed'); x=' | '.join(texts()); shot('apps'); ok(all(l in x for l in mk.values()),'all three are there'); ok('3 apps you installed' in x,'and nothing else: '+x[:160])
+    ok('Usage access' in x and 'at least' in x,'says sizes are only partly known without usage access')
+    def choose():
+        tap('Spare Game'); tap('Old Torch'); tap('^Uninstall 2…$'); time.sleep(1); tap('^Uninstall 2$'); time.sleep(1.5); ok(have()==start and bool(wait('no trash for apps',4)),'the button does nothing until the box is ticked'); tap('^I understand'); shot('apps-warning'); tap('^Uninstall 2$'); time.sleep(2); shot('android-asks-uninstall')
+    choose(); tap('(?i)^cancel$'); ok(bool(wait('^Nothing uninstalled$')),'said no to Android: told nothing went'); shot('apps-said-no'); ok(have()==start,'and nothing did'); tap('^OK$')
+    choose()
+    for i in range(2): tap('(?i)^(ok|uninstall)$',30); time.sleep(3)
+    ok(bool(wait('^2 apps uninstalled$',30)),'reports two uninstalled'); shot('apps-done'); ok(start-have()=={'package:com.example.sparegame','package:com.example.oldtorch'},f'Android agrees, and nothing else changed: {start-have()}'); tap('^OK$')
+    sh(f'appops set {PKG} GET_USAGE_STATS allow'); app(); tap('^Apps$'); wait('Keep Me'); time.sleep(1.5); x=' | '.join(texts()); shot('apps-usage-access'); ok('Usage access' not in x and 'at least' not in x and 'of used space' in x,'full sizes with usage access: '+x[:200])
+    tap('^Info$'); time.sleep(2); ok(bool(wait('Keep Me')) and not wait('^Your apps$',1),"Info opens Android's page for it"); shot('android-app-page')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
     for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
@@ -257,7 +280,7 @@ def health():
     log=adb('logcat','-d'); bad=[c for c in log.split('FATAL EXCEPTION')[1:]]; ours=[c for c in bad if f'Process: {PKG},' in c[:400]]; ok(not ours,'no crashes'); print(''.join('     crash: '+l[l.find('AndroidRuntime:')+15:][:230]+'\n' for c in bad for l in c.splitlines()[:26] if 'AndroidRuntime' in l),end='')
     print('     killed or died:',[l[-170:] for l in log.splitlines() if re.search(r'(Process|Killing).*'+re.escape(PKG)+r'.*(died|dep|anr|crash)|ANR in',l)][:6]); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,crowd,health]
+ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:

@@ -1,6 +1,6 @@
 # NOTES: handover
 
-**Status:** v0.1.0, first build. Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
+**Status:** v0.2.0, second build (adds apps). Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
 
 ## Who worked on it
 - Kris: ideas, design, testing
@@ -19,6 +19,12 @@ A bug here deletes family photos. So:
 - No answer from Android is never read as "gone" or "moved". `askAndroid` retries for a few seconds, then throws `NoAnswer`, and the app says it couldn't check. `NoAnswerTest` breaks the media service on purpose to prove it.
 - Decisions store the file's place, size and date. If any changes, the decision is dropped, so a stale "bin" can't land on a different file.
 - A file seen both through the gallery and through a shared folder is one file (`PathKey`). Otherwise it would look like its own duplicate.
+
+## Apps
+- `core/Apps.kt`: `AppGate` decides what may be offered (never a system app, never this one) and is the only thing that can make an `UninstallPlan`. `data/Apps.kt` lists apps and builds Android's uninstall request from a plan, nothing else.
+- Uninstalling has no trash and takes the app's data, so it has its own warning and tick box, then Android asks about each app. Saying no stops the run. An app is only called gone once Android no longer has it.
+- `REQUEST_DELETE_PACKAGES` lets us ask. `PACKAGE_USAGE_STATS` (Usage access) is optional and gives full sizes and last opened; without it, sizes say "at least". `<queries>` lists launcher apps, keyboards, widgets and wallpapers instead of asking for `QUERY_ALL_PACKAGES`, which Google restricts. Apps with none of those aren't listed.
+- Nothing about apps is saved. App caches can't be cleared by another app, so Info opens Android's own page.
 
 ## How it works
 - `core/` is plain Kotlin with no Android in it: sizes, buckets, duplicates, sessions, undo, the gate. Test it with `./gradlew :core:test`.

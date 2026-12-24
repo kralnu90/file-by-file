@@ -38,11 +38,11 @@ jobs:
           FBF_KEYSTORE_PASSWORD: ${{ secrets.FBF_KEYSTORE_PASSWORD }}
           FBF_KEY_ALIAS: ${{ secrets.FBF_KEY_ALIAS }}
         run: |
-          mkdir -p out; cp app/build/outputs/apk/debug/app-debug.apk out/file-by-file-v0.1.0-test.apk
+          mkdir -p out; cp app/build/outputs/apk/debug/app-debug.apk out/file-by-file-v0.2.0-test.apk
           if [ -z "$KEY" ]; then echo "::notice::No signing key set, so only the test build was made."; exit 0; fi
           echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
           FBF_KEYSTORE_FILE="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease
-          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.1.0.apk
+          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.2.0.apk
       - uses: actions/upload-artifact@v4
         with: { name: file-by-file, path: out/*.apk }
       - name: Release build for the phone test, signed with a key that is thrown away
@@ -75,8 +75,8 @@ jobs:
       fail-fast: false
       matrix:
         api: [30, 33, 34, 36]
-        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages']
-        include: [{ api: 34, part: 'allow crowd' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages', release: true }]
+        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages', 'allow apps']
+        include: [{ api: 34, part: 'allow crowd' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -94,7 +94,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.1.0-test' }}.apk shots setup ${{ matrix.part }} health
+          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.2.0-test' }}.apk shots setup ${{ matrix.part }} health
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'phone-api${{ matrix.api }}-${{ strategy.job-index }}', path: shots }

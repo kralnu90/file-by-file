@@ -96,7 +96,7 @@ fun sizeLine(n: Int, size: Long, used: Long) = "${Fmt.count(n)} · ${Fmt.size(si
 fun ago(t: Long, now: Long = System.currentTimeMillis()): String { val d = (now - t) / DAY_MS; val min = (now - t) / 60_000; return when { t <= 0 -> "never"; min < 1 -> "just now"; min < 60 -> Fmt.count(min.toInt(), "minute") + " ago"; d < 1 -> Fmt.count((min / 60).toInt(), "hour") + " ago"; d < 60 -> Fmt.count(d.toInt(), "day") + " ago"; d < 730 -> "${Math.round(d / 30.4)} months ago"; else -> Fmt.count((d / 365).toInt(), "year") + " ago" } }
 fun day(t: Long): String = if (t <= 0) "unknown" else java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(t))
 
-enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, MORE, HOW, NEWS, CREDITS, PRIVACY }
+enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, APPS, MORE, HOW, NEWS, CREDITS, PRIVACY }
 class Nav { private val stack = mutableStateListOf(Route.HOME); var arg by mutableStateOf(""); val now get() = stack.last(); val deep get() = stack.size > 1
     fun go(r: Route, a: String = arg) { arg = a; stack.remove(r); stack += r }
     fun back() { if (deep) stack.removeAt(stack.lastIndex) }

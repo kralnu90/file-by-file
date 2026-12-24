@@ -34,7 +34,7 @@ import com.kralnugames.filebyfile.data.*
         when (r) {
             Route.HOME -> Home(); Route.FLOOR -> FloorScreen(); Route.END -> End(); Route.SPACE -> Space(); Route.BUCKETS -> BucketList(); Route.BUCKET -> BucketScreen(); Route.BIN -> BinScreen(); Route.REPORT -> Report()
             Route.TRASH -> TrashScreen(); Route.HISTORY -> History(); Route.SETTINGS -> SettingsScreen(); Route.SIGHT -> SightScreen(); Route.PROTECTED -> ProtectedScreen()
-            Route.MORE -> More(); Route.HOW -> How(); Route.NEWS -> News(); Route.CREDITS -> Credits(); Route.PRIVACY -> Privacy()
+            Route.APPS -> AppsScreen(); Route.MORE -> More(); Route.HOW -> How(); Route.NEWS -> News(); Route.CREDITS -> Credits(); Route.PRIVACY -> Privacy()
         }
         if (r != Route.FLOOR) m.message?.let { t -> LaunchedEffect(t) { kotlinx.coroutines.delay(5000); if (m.message == t) m.message = null }
             Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(10.dp).widthIn(max = 460.dp).fillMaxWidth().block(SUN).padding(14.dp, 11.dp, 14.dp, 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(t, 17, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }); if (m.canUndo && r != Route.HOME) Btn("Undo", size = 16) { m.undo() } } }
@@ -75,8 +75,9 @@ import com.kralnugames.filebyfile.data.*
                     Btn(if (q != null) "Carry on Quick Tidy · ${q.progress(lib)}%" else "Quick Tidy", "play", Modifier.fillMaxWidth(), true, on = ok, size = if (q != null) 21 else 27) { if (q != null) { m.resume(Mode.QUICK); nav.go(Route.FLOOR) } else if (m.start(Mode.QUICK)) nav.go(Route.FLOOR) }
                     Btn(if (b != null) "Carry on Big Mess · ${b.progress(lib)}%" else "Big Mess", "bucket", Modifier.fillMaxWidth(), on = ok, size = 21) { if (b != null) { m.resume(Mode.BIG); nav.go(Route.FLOOR) } else bigSheet = true }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { val t = Modifier.weight(1f)
-                    Btn("Space", "chart", t, column = true, size = 14) { nav.go(Route.SPACE) }; Btn("Buckets", "bucket", t, column = true, size = 14) { nav.go(Route.BUCKETS) }; Btn("Settings", "gear", t, column = true, size = 14) { nav.go(Route.SETTINGS) }; Btn("More", "more", t, column = true, size = 14) { nav.go(Route.MORE) } }
+                BoxWithConstraints { val across = if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 330.dp) 3 else 5   // five labels won't fit a small phone with large text
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { listOf(Triple("Space", "chart", Route.SPACE), Triple("Buckets", "bucket", Route.BUCKETS), Triple("Apps", "apps", Route.APPS), Triple("Settings", "gear", Route.SETTINGS), Triple("More", "more", Route.MORE)).chunked(across).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { (l, i, r) -> Btn(l, i, Modifier.weight(1f), column = true, size = 13) { nav.go(r) } } } } } }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { val h = m.history.firstOrNull { it.kept + it.binned + it.later > 0 }; T(if (h == null) "" else "Last time: ${h.kept} kept, ${h.binned} binned, ${h.later} later", 14, CREAM, modifier = Modifier.weight(1f)); T("v${BuildConfig.VERSION_NAME}", 14, CREAM) }
             }
         } }
@@ -101,7 +102,7 @@ import com.kralnugames.filebyfile.data.*
 
 // ---------------------------------------------------------------- space
 @Composable private fun Space() {
-    val m = LocalModel.current; val nav = LocalNav.current; val o = m.overview
+    val m = LocalModel.current; val nav = LocalNav.current; val o = m.overview; LaunchedEffect(Unit) { m.refreshApps() }
     Page("Where the space goes") {
         if (o == null) { T("Nothing scanned yet."); if (m.sight.anything) Btn("Scan now", "again") { m.startScan() } else Btn("Choose what it can see", "eye") { nav.go(Route.SIGHT) }; return@Page }
         val t = o.totals; Card { T("${Fmt.pct(t.used, t.total)} full", 28); Bar((t.used * 1000 / t.total.coerceAtLeast(1)).toInt(), if (t.used * 10 >= t.total * 9) RED else LEAF); T("${Fmt.size(t.used)} used and ${Fmt.size(t.free)} free, of ${Fmt.size(t.total)}.", 17) }
@@ -110,7 +111,8 @@ import com.kralnugames.filebyfile.data.*
         H("What's using it"); T("Percentages are shares of used space, and add up to 100.", 15, 0xFF5B4660)
         Card { val cols = mapOf(Category.PHOTOS to BLUE, Category.VIDEOS to RED, Category.SCREENSHOTS to 0xFF86BDFF, Category.DOWNLOADS to SUN, Category.DOCUMENTS to WOOD, Category.AUDIO to 0xFFE67F92, Category.OTHER to GREEN)
             o.categories.sortedByDescending { if (it.category == null) -1 else it.size }.forEach { s -> ShareRow(s.label, s.size, if (s.category == null) null else s.count, Fmt.tenths(s.tenths, s.size), s.tenths, s.category?.let { cols[it] } ?: 0xFF9C8FA8) }
-            T("\"Not visible\" is Android itself, your apps and their private data, and anything you haven't shared. File by File can't look in there, so it says so.", 15, 0xFF5B4660) }
+            T("\"Not visible\" is Android itself, your apps and their private data, and anything you haven't shared. File by File can't look in there, so it says so.", 15, 0xFF5B4660)
+            val a = m.apps; if (a != null && a.isNotEmpty() && a.all { it.exact }) T("About ${Fmt.size(a.sumOf { it.size })} of it is ${Fmt.count(a.size, "app")} you installed.", 16); Btn("Your apps", "apps", size = 16) { nav.go(Route.APPS) } }
         H("Which folders"); Card { if (o.folders.isEmpty()) T("Nothing visible yet."); o.folders.take(14).forEach { ShareRow(it.label, it.size, it.count, Fmt.pct(it.size, t.used), it.tenths, WOOD) }; if (o.folders.size > 14) T("…and ${o.folders.size - 14} smaller ones.", 15, 0xFF5B4660) }
         Card { T("Last scan: ${ago(m.scan.at)}", 17); ScanStrip(); if (m.scan.stage == Stage.IDLE) Btn("Scan again", "again", size = 17) { m.startScan() }; Btn("What File by File can see", "eye", size = 17) { nav.go(Route.SIGHT) } }
     }
@@ -212,14 +214,15 @@ import com.kralnugames.filebyfile.data.*
     step(Art.crate, "Keep", "Off the floor and remembered. It won't bother you again."); step(Art.bin, "Bin", "Onto the bin pile. Nothing is deleted. You check the whole pile first, then Android asks once more."); step(Art.tray, "Later", "Not today. It comes back next time with a little clock.")
     step(Art.tile(Look.BOULDER, 48, false).px, "Bigger is bigger", "Huge videos are boulders. Dust means you haven't touched it for months.")
     Card { T("Quick Tidy", 20); T("About fifty files, five minutes, one cup of tea.", 16); T("Big Mess", 20); T("Everything, in waves. Stop any time and it's exactly as you left it.", 16) }
+    Card { T("Your apps", 20); T("The Apps page lists what you installed, never what came with the phone. Uninstalling has no trash and takes the app's own data with it, so it asks you first, then Android asks about each one.", 16) }
     Card { T("What happens to binned files", 20); T("Photos, videos and audio go to Android's trash. They stay there for about 30 days, still taking up space, and you can put them back. The space returns when the trash empties.", 16); T("Files in folders you picked have no trash, so they get their own separate question.", 16) } }
-@Composable private fun News() = Page("What's New") { Card { T("v0.1.0", 22); listOf("The first floor. Scan your phone and see where the space goes.", "Quick Tidy and Big Mess.", "Keep, Bin and Later piles, with undo.", "Finds exact duplicates, lookalikes, old screenshots, big videos and more.", "Nothing goes until you've checked it. Photos, videos and audio go to Android's trash, not straight out the door.").forEach { T("• $it", 17) } } }
+@Composable private fun News() = Page("What's New") { Card { T("v0.2.0", 22); listOf("Your apps: see what you've installed, how big each one is and when you last opened it.", "Uninstall several in one go. System apps are left where they belong.").forEach { T("• $it", 17) } }; Card { T("v0.1.0", 22); listOf("The first floor. Scan your phone and see where the space goes.", "Quick Tidy and Big Mess.", "Keep, Bin and Later piles, with undo.", "Finds exact duplicates, lookalikes, old screenshots, big videos and more.", "Nothing goes until you've checked it. Photos, videos and audio go to Android's trash, not straight out the door.").forEach { T("• $it", 17) } } }
 @Composable private fun Credits() = Page("Credits") { Image(androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.kralnu_logo), "Kralnu Games", Modifier.size(150.dp).align(Alignment.CenterHorizontally), filterQuality = FilterQuality.None)
     T("Ideas, design and testing by Kris. Built with Claude, an AI by Anthropic. Produced with Muse, an AI by Meta.", 19); Card { T("Kralnu Games", 21); T("kralnugames.com\nhello@kralnugames.com", 17) }
     T("All pixel art, sounds and the Brick Pixel font are home-made.", 16); Card { T("Made with", 19); T("Jetpack Compose, AndroidX and Android Open Source Project libraries, © Google and contributors.\nKotlin and Kotlin Coroutines, © JetBrains and contributors.\nAll under the Apache License 2.0:\napache.org/licenses/LICENSE-2.0", 16) } }
 @Composable private fun Privacy() { val nav = LocalNav.current; Page("Privacy") {
     Card { T("Nothing leaves this phone", 21); T("File by File has no internet permission, so it couldn't send your files, their names or your choices anywhere even if it wanted to. No accounts, no ads, no tracking.", 17) }
-    Card { T("What it reads", 20); T("The photos, videos, audio and folders you allow: their names, sizes, dates and folders. To find duplicates, lookalikes and blur it also reads the files themselves, here on the phone.", 17) }
+    Card { T("What it reads", 20); T("The photos, videos, audio and folders you allow: their names, sizes, dates and folders. To find duplicates, lookalikes and blur it also reads the files themselves, here on the phone.", 17); T("On the Apps page: which apps you installed and how big they are. If you switch on Usage access, also their full size and when you last opened them. It never sees what's inside them, and none of it is saved.", 17) }
     Card { T("What it can't see", 20); T("Other apps' private data, folders you haven't picked, and anything you've said no to.", 17) }
     Card { T("What it remembers", 20); T("A list of file details, fingerprints, your Keep, Bin and Later choices, protected files and a short history. It's kept in the app's private storage and left out of phone backups. Uninstalling removes it.", 17) }
     Card { T("Wiping it", 20); T("\"Forget everything\" in Settings clears all of that without touching a single real file.", 17); Btn("Open Settings", "gear") { nav.go(Route.SETTINGS) } }
