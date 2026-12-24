@@ -66,32 +66,39 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
 // ---------------------------------------------------------------- the bin, reviewed
 @Composable fun BinScreen() {
     val m = LocalModel.current; val nav = LocalNav.current; val lib = m.lib; val r = remember(lib) { TrashGate.review(lib) }; val used = m.totals.used
-    var look by remember { mutableStateOf<FileItem?>(null) }; var forever by remember { mutableStateOf(false) }
+    var look by remember { mutableStateOf<FileItem?>(null) }; var forever by remember { mutableStateOf(false) }; var unasked by remember { mutableStateOf(false) }
     LaunchedEffect(m.report) { if (m.report != null) nav.swap(Route.REPORT) }
     val takeOut = { f: FileItem -> m.decide(mapOf(f to null), "took ${f.name} out of the bin"); m.message = "Taken out of the bin."; Unit }
     Page("Check the bin", scroll = false, foot = {
         if (r.blocked.isNotEmpty()) T("Take out or unprotect ${Fmt.count(r.blocked.size, "protected file")} before anything can move.", 17, 0xFFA02A42)
-        if (r.media.isNotEmpty()) { Btn("Move ${Fmt.count(r.media.size)} to trash", "bin", Modifier.fillMaxWidth(), true, size = 21, on = r.blocked.isEmpty()) { m.moveBin(r, false, false) }; T("Android will ask you to confirm${if (r.media.size > TrashPlan.BATCH) ", once for every ${TrashPlan.BATCH}" else ""}.", 15, GREY) }
+        if (r.media.isNotEmpty()) { Btn("Move ${Fmt.count(r.media.size)} to trash", "bin", Modifier.fillMaxWidth(), true, size = 21, on = r.blocked.isEmpty()) { m.moveBin(r, Way.ASKED, false) }; T("Android will ask you to confirm${if (r.media.size > TrashPlan.BATCH) ", once for every ${TrashPlan.BATCH}" else ""}.", 15, GREY) }
+        if (r.unasked.isNotEmpty()) Btn("Move ${Fmt.count(r.unasked.size, "other file")} to trash…", "bin", Modifier.fillMaxWidth(), on = r.blocked.isEmpty()) { unasked = true }
         if (r.permanent.isNotEmpty()) Btn("Delete ${r.permanent.size} for good…", modifier = Modifier.fillMaxWidth(), fill = 0xFFFFB9A8, on = r.blocked.isEmpty()) { forever = true }
         if (r.files.isEmpty()) Btn("Back", modifier = Modifier.fillMaxWidth()) { nav.back() }
     }) {
         LazyVerticalGrid(GridCells.Adaptive(106.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun wide(key: String, content: @Composable () -> Unit) = item(key, { GridItemSpan(maxLineSpan) }) { content() }
             fun files(tag: String, l: List<FileItem>, note: ((FileItem) -> String?)? = null) = items(l, { tag + it.id }) { f -> Cell(f, null, note?.invoke(f), 0xFFA02A42, "Take out" to { takeOut(f) }, { look = f }) { look = f } }
-            wide("sum") { if (r.files.isEmpty()) T("The bin's empty. Nothing waiting, nothing deleted.", 19) else Card { T(sizeLine(r.files.size, r.size, used), 21); if (r.media.isNotEmpty()) T("${Fmt.count(r.media.size)} (${Fmt.size(r.media.sumOf { it.size })}) go to Android's trash, where you can still get them back for about 30 days. The space returns when the trash empties.", 16)
+            wide("sum") { if (r.files.isEmpty()) T("The bin's empty. Nothing waiting, nothing deleted.", 19) else Card { T(sizeLine(r.files.size, r.size, used), 21); val t = r.media + r.unasked; if (t.isNotEmpty()) T("${Fmt.count(t.size)} (${Fmt.size(t.sumOf { it.size })}) go to Android's trash, where you can still get them back for about 30 days. The space returns when the trash empties.", 16)
                 if (r.largest.isNotEmpty()) T("Biggest: " + r.largest.joinToString(", ") { "${it.name} (${Fmt.size(it.size)})" }, 15, GREY) } }
             if (r.blocked.isNotEmpty()) { wide("b") { H("Protected, so blocked") }; files("b", r.blocked) { "Protected" } }
             if (r.lastCopies.isNotEmpty()) wide("l") { Card(fill = 0xFFFFD9CC) { T("Every copy is in here", 19); T("For ${r.lastCopies.map { it.name }.distinct().take(3).joinToString(", ")}${if (r.lastCopies.size > 3) " and more" else ""}, all the identical copies are on the bin pile. Take one out if you want to keep it.", 16) } }
             if (r.recent.isNotEmpty()) wide("n") { Card(fill = 0xFFFFD9CC) { T("${Fmt.count(r.recent.size, "file")} from the last ${m.settings.recentDays} days", 19); T("Marked \"new\" below. Just checking you meant it.", 16) } }
             val rest = r.media.filter { it !in r.blocked }; val new = r.recent.toSet(); if (rest.isNotEmpty()) { wide("m") { H("Going to the trash") }; files("m", rest) { if (it in new) "new" else null } }
+            val other = r.unasked.filter { it !in r.blocked }; if (other.isNotEmpty()) { wide("o") { Column { H("Other files, going to the trash"); T("Android doesn't ask about these, so File by File asks you itself.", 16, GREY) } }; files("o", other) { if (it.mayBelongToAnApp) "maybe an app's: ${it.folder.ifEmpty { "main storage" }}" else if (it in new) "new" else null } }
             val docs = r.permanent.filter { it !in r.blocked }; if (docs.isNotEmpty()) { wide("d") { Column { H("Permanent delete"); T("These are in folders you shared. Android has no trash for them, so they can't be brought back.", 16, 0xFFA02A42) } }; files("d", docs) { "permanent delete" } }
         }
     }
     look?.let { f -> FileSheet(f, { look = null }, null, null) }
+    if (unasked) { var yes by remember { mutableStateOf(false) }; val apps = r.unasked.count { it.mayBelongToAnApp }; Sheet("Move these to the trash?", { unasked = false }) {
+        T("${Fmt.count(r.unasked.size)}, ${Fmt.size(r.unasked.sumOf { it.size })}. You can put them back for about 30 days, from \"In the trash\" here.", 19); r.unasked.take(8).forEach { T("• ${it.name}", 16, GREY, lines = 1) }; if (r.unasked.size > 8) T("…and ${r.unasked.size - 8} more.", 16, GREY)
+        if (apps > 0) T("${Fmt.count(apps)} outside Download and Documents. An app might need ${if (apps == 1) "it" else "them"}, so only go on if you know what ${if (apps == 1) "it is" else "they are"}.", 16, 0xFFA02A42)
+        T("Android won't ask again for these. This is the last question.", 16); Toggle("I've checked them", null, yes) { yes = it }
+        Btn("Move ${r.unasked.size} to trash", "bin", Modifier.fillMaxWidth(), true, on = yes) { unasked = false; m.moveBin(r, Way.UNASKED, yes) }; Btn("No, leave them", modifier = Modifier.fillMaxWidth()) { unasked = false } } }
     if (forever) { var yes by remember { mutableStateOf(false) }; Sheet("Delete for good?", { forever = false }) {
         T("${Fmt.count(r.permanent.size)}, ${Fmt.size(r.permanent.sumOf { it.size })}. These don't go to the trash. There's no undo.", 19); r.permanent.take(8).forEach { T("• ${it.name}", 16, GREY, lines = 1) }; if (r.permanent.size > 8) T("…and ${r.permanent.size - 8} more.", 16, GREY)
         Toggle("I understand they can't be recovered", null, yes) { yes = it }
-        Btn("Delete ${r.permanent.size} for good", modifier = Modifier.fillMaxWidth(), fill = 0xFFFFB9A8, on = yes) { forever = false; m.moveBin(r, true, yes) }; Btn("No, leave them", modifier = Modifier.fillMaxWidth()) { forever = false } } }
+        Btn("Delete ${r.permanent.size} for good", modifier = Modifier.fillMaxWidth(), fill = 0xFFFFB9A8, on = yes) { forever = false; m.moveBin(r, Way.FOR_GOOD, yes) }; Btn("No, leave them", modifier = Modifier.fillMaxWidth()) { forever = false } } }
 }
 
 @Composable fun Report() {

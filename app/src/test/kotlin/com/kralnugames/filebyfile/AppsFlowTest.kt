@@ -28,7 +28,7 @@ class AppsFlowTest {
     private lateinit var m: Model; private lateinit var phone: PretendApps; private val asked = ArrayList<String>()
     private fun a(p: String, system: Boolean = false) = AppItem(p, p, system, "from the Play Store", 1, 1000, true)
     private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 15_000; while (!ok()) { check(System.currentTimeMillis() < end) { "never happened: $what; message=${m.message}" }; Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) } }
-    @Before fun start() { m = Model(app); phone = PretendApps(app, mutableListOf(a("one"), a("two"), a("three"), a("dialler", true), a(app.packageName))); m.installed = phone; m.refreshApps(); until("listed") { m.apps != null } }
+    @Before fun start() { com.kralnugames.filebyfile.data.Scanner.everything = { false }; m = Model(app); phone = PretendApps(app, mutableListOf(a("one"), a("two"), a("three"), a("dialler", true), a(app.packageName))); m.installed = phone; m.refreshApps(); until("listed") { m.apps != null } }
     private fun android(answer: (String) -> Boolean) { m.askApp = { val p = it.data!!.schemeSpecificPart; asked += p; m.answered(answer(p)) } }
     private fun go(vararg p: String, ok: Boolean = true) { m.uninstall(phone.on.filter { it.pkg in p }, ok); until("finished") { m.busy == null && (m.appReport != null || m.message != null) } }
     private fun List<AppItem>.names() = map { it.pkg }

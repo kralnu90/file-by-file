@@ -75,8 +75,8 @@ jobs:
       fail-fast: false
       matrix:
         api: [30, 33, 34, 36]
-        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages', 'allow apps unseen']
-        include: [{ api: 34, part: 'allow crowd' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume finish protect folder pages' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume finish protect folder pages' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps unseen', release: true }]
+        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages', 'allow apps unseen everything']
+        include: [{ api: 34, part: 'allow crowd' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume stack finish big' }, { api: 31, part: 'allow protect folder pages everything' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume stack finish big' }, { api: 35, part: 'allow protect folder pages everything' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps unseen everything', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4

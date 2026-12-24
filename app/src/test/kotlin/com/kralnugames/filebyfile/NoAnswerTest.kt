@@ -20,17 +20,18 @@ import org.robolectric.annotation.Config
 /** Stands in for Android's media service, and can be told to fall over. */
 class ShakyMedia : ContentProvider() {
     enum class Mood { FINE, THROWS, SILENT }
-    companion object { @Volatile var mood = Mood.FINE; @Volatile var failuresLeft = 0; val files = HashMap<Long, FileItem>(); val trashed = HashSet<Long>() }
+    companion object { @Volatile var mood = Mood.FINE; @Volatile var failuresLeft = 0; val files = HashMap<Long, FileItem>(); val trashed = HashSet<Long>(); @Volatile var stuck = false }
     override fun onCreate() = true
     override fun query(u: Uri, cols: Array<out String>?, args: Bundle?, c: android.os.CancellationSignal?): Cursor? {
         if (failuresLeft > 0) { failuresLeft--; throw IllegalStateException("fell over") }
         if (mood == Mood.THROWS) throw IllegalStateException("disk I/O error"); if (mood == Mood.SILENT) return null
         val where = args!!.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)!!; val only = args.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) == MediaStore.MATCH_ONLY
         val ids = if (where.startsWith("_id IN")) where.substringAfter('(').substringBefore(')').split(',').map { it.toLong() } else files.keys.toList()
-        return MatrixCursor(cols!!).apply { ids.filter { (it in trashed) == only }.mapNotNull { files[it] }.forEach { f -> addRow(arrayOf<Any?>(ContentUris.parseId(Uri.parse(f.id)), 1, f.name, f.folder + "/", f.size, f.modified / 1000, f.added / 1000, f.taken, f.mime, 0, 0, 0, if (only) 4_000_000_000L else null)) } }
+        return MatrixCursor(cols!!).apply { ids.filter { (it in trashed) == only }.mapNotNull { files[it] }.forEach { f -> addRow(arrayOf<Any?>(ContentUris.parseId(Uri.parse(f.id)), if (f.source == Source.FILE) 0 else 1, f.name, f.folder + "/", f.size, f.modified / 1000, f.added / 1000, f.taken, f.mime, 0, 0, 0, if (only) 4_000_000_000L else null)) } }
     }
     override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
     override fun call(method: String, arg: String?, extras: Bundle?) = Bundle().apply { if (method.startsWith("create_")) putParcelable("result", PendingIntent.getActivity(context, 0, Intent("x"), PendingIntent.FLAG_IMMUTABLE)) else { putString("version", "1"); putString("android:query-arg-version", "1"); putLong("generation", 1) } }
+    override fun update(u: Uri, v: ContentValues?, extras: Bundle?): Int { if (stuck) return 0; val id = ContentUris.parseId(u); if (v!!.getAsInteger("is_trashed") == 1) trashed += id else trashed -= id; return 1 }
     override fun getType(u: Uri): String? = null
     override fun insert(u: Uri, v: ContentValues?): Uri? = null
     override fun delete(u: Uri, s: String?, a: Array<out String>?) = 0
@@ -47,7 +48,9 @@ class NoAnswerTest {
     private lateinit var m: Model
 
     private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 15_000; while (!ok()) { check(System.currentTimeMillis() < end) { "never happened: $what; message=${m.message}" }; Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10)); Thread.sleep(5) } }
+    @org.junit.After fun off() { Scanner.everything = { false } }
     @Before fun start() {
+        ShakyMedia.stuck = false; Scanner.everything = { false }
         ShakyMedia.mood = ShakyMedia.Mood.FINE; ShakyMedia.failuresLeft = 0; ShakyMedia.trashed.clear(); ShakyMedia.files.clear(); list.forEachIndexed { i, f -> ShakyMedia.files[i + 1L] = f }
         Robolectric.setupContentProvider(ShakyMedia::class.java, "media")
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO")
@@ -57,7 +60,7 @@ class NoAnswerTest {
     private fun binAll() { m.decide(m.lib.files.associateWith { Pile.BIN }, "all"); until("bin pile") { m.overview!!.review.files.size == 3 } }
     /** Says yes to Android and lets [then] decide what the media service does next. */
     private fun yes(move: Boolean, then: () -> Unit) { m.ask = { if (move) ShakyMedia.trashed += setOf(1L, 2L, 3L) else ShakyMedia.trashed.clear(); then(); m.answered(true) } }
-    private fun trashAll() { binAll(); yes(true) {}; m.moveBin(m.overview!!.review, false, false); until("report") { m.report != null }; until("trash list") { m.trash.size == 3 } }
+    private fun trashAll() { binAll(); yes(true) {}; m.moveBin(m.overview!!.review, Way.ASKED, false); until("report") { m.report != null }; until("trash list") { m.trash.size == 3 } }
 
     @Test fun `works when Android answers`() { trashAll(); assertEquals(3, m.report!!.moved.size); assertTrue(m.report!!.failed.isEmpty()); yes(false) {}; m.restore(m.trash.map { it.first }); until("put back") { m.message == "3 files put back." }; until("empty") { m.trash.isEmpty() } }
     @Test fun `a short wobble is ridden out`() { trashAll(); yes(false) { ShakyMedia.failuresLeft = 2 }; m.restore(m.trash.map { it.first }); until("put back") { m.message == "3 files put back." } }
@@ -69,12 +72,27 @@ class NoAnswerTest {
 
     @Test fun `a file Android loses track of is not called put back`() { trashAll(); yes(false) { ShakyMedia.files.remove(2L) }; m.restore(m.trash.map { it.first }); until("told") { m.message?.startsWith("2 files put back. Android didn't confirm 1 file.") == true } }
 
-    private fun noClaimOfTrash(mood: ShakyMedia.Mood) { binAll(); yes(true) { ShakyMedia.mood = mood }; m.moveBin(m.overview!!.review, false, false); until("report") { m.report != null && m.busy == null }
+    private fun noClaimOfTrash(mood: ShakyMedia.Mood) { binAll(); yes(true) { ShakyMedia.mood = mood }; m.moveBin(m.overview!!.review, Way.ASKED, false); until("report") { m.report != null && m.busy == null }
         assertEquals(0, m.report!!.moved.size); assertEquals(3, m.report!!.failed.size); assertTrue(m.report!!.failed.all { "couldn't be checked" in it.why }); assertEquals("nothing forgotten", 3, m.lib.files.size)
         until("scan gave up") { m.scan.stage == Stage.IDLE }; ShakyMedia.mood = ShakyMedia.Mood.FINE; m.startScan(); until("next scan sorts it out") { m.lib.files.isEmpty() && m.scan.stage == Stage.IDLE }; assertEquals(3, m.db.also { it.flush() }.trashedIds().size) }
     @Test fun `trashing says unsure when the service throws`() = noClaimOfTrash(ShakyMedia.Mood.THROWS)
     @Test fun `trashing says unsure when the service is silent`() = noClaimOfTrash(ShakyMedia.Mood.SILENT)
 
-    @Test fun `nothing is asked for when files can't be checked first`() { binAll(); var asked = false; m.ask = { asked = true; m.answered(true) }; ShakyMedia.mood = ShakyMedia.Mood.SILENT; m.moveBin(m.overview!!.review, false, false); until("told") { m.message != null && m.busy == null }; assertFalse(asked); assertNull(m.report); assertEquals(3, m.lib.bin.size) }
+    @Test fun `nothing is asked for when files can't be checked first`() { binAll(); var asked = false; m.ask = { asked = true; m.answered(true) }; ShakyMedia.mood = ShakyMedia.Mood.SILENT; m.moveBin(m.overview!!.review, Way.ASKED, false); until("told") { m.message != null && m.busy == null }; assertFalse(asked); assertNull(m.report); assertEquals(3, m.lib.bin.size) }
     @Test fun `a failed scan keeps the list`() { ShakyMedia.mood = ShakyMedia.Mood.SILENT; m.startScan(); until("gave up") { m.scan.stopped }; assertEquals(3, m.lib.files.size) }
+
+    // ---- all files
+    private fun allFiles() { Scanner.everything = { true }
+        fun f(n: Long, folder: String, name: String) { ShakyMedia.files[n] = FileItem("content://media/external_primary/file/$n", Source.FILE, FileType.DOCUMENT, name, folder, 5000 + n, old, mime = "application/zip", key = PathKey.of("primary", folder, name)) }
+        f(10, "Download", "plans.zip"); f(11, "Android/media/chat", "backup.zip"); f(12, "Download", ".secret"); m.permissionsChanged(); until("sees them") { m.lib.files.size == 4 } }
+    private fun binZip() { allFiles(); val z = m.lib.files.single { it.source == Source.FILE }; assertEquals("plans.zip", z.name); m.decide(mapOf(z to Pile.BIN), "zip"); until("bin") { m.overview!!.review.unasked.size == 1 } }
+    @Test fun `other files go to the trash and come back`() { binZip(); m.ask = { fail("Android isn't asked") }
+        m.moveBin(m.overview!!.review, Way.UNASKED, false); until("refused") { m.message?.contains("own yes") == true && m.busy == null }; assertTrue(ShakyMedia.trashed.isEmpty())
+        m.moveBin(m.overview!!.review, Way.UNASKED, true); until("report") { m.report != null }; assertEquals(1, m.report!!.moved.size); assertTrue(m.report!!.deleted.isEmpty()); assertEquals(setOf(10L), ShakyMedia.trashed)
+        until("listed") { m.trash.size == 1 }; m.restore(m.trash.map { it.first }); until("back") { m.message == "1 file put back." }; assertTrue(ShakyMedia.trashed.isEmpty()) }
+    @Test fun `a file that wouldn't move isn't called moved`() { binZip(); ShakyMedia.stuck = true; m.moveBin(m.overview!!.review, Way.UNASKED, true); until("report") { m.report != null }; assertTrue(m.report!!.moved.isEmpty()); assertEquals(1, m.report!!.failed.size) }
+    @Test fun `switching all files off doesn't forget what's in the trash`() { binZip(); m.moveBin(m.overview!!.review, Way.UNASKED, true); until("listed") { m.trash.size == 1 }
+        Scanner.everything = { false }; m.refreshTrash(); until("out of sight") { m.trash.isEmpty() }; Scanner.everything = { true }; m.refreshTrash(); until("still known") { m.trash.size == 1 } }
+    @Test fun `protection follows a file whose address changes`() { val doc = FileItem("content://doc/1", Source.DOC, FileType.DOCUMENT, "plans.zip", "Download", 5010, old, key = PathKey.of("primary", "Download", "plans.zip")); m.protect(doc, true); allFiles()
+        val z = m.lib.files.single { it.source == Source.FILE }; assertTrue(m.lib.isProtected(z)); m.protect(z, false); assertFalse(m.lib.isProtected(m.lib.files.single { it.source == Source.FILE })) }
 }

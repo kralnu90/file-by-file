@@ -17,8 +17,8 @@ import android.provider.MediaStore.Files.FileColumns
 import com.kralnugames.filebyfile.core.*
 
 enum class Access { ALL, SOME, NONE }
-data class Sight(val photos: Access, val videos: Access, val audio: Access, val folders: List<Grant>) {
-    val anything get() = photos != Access.NONE || videos != Access.NONE || audio != Access.NONE || folders.isNotEmpty()
+data class Sight(val photos: Access, val videos: Access, val audio: Access, val folders: List<Grant>, val everything: Boolean = false) {
+    val anything get() = everything || photos != Access.NONE || videos != Access.NONE || audio != Access.NONE || folders.isNotEmpty()
     val partial get() = photos == Access.SOME || videos == Access.SOME
 }
 data class Grant(val uri: Uri, val label: String, val isFolder: Boolean)
@@ -43,6 +43,7 @@ class Scanner(private val ctx: Context) {
 
     fun sight(): Sight {
         val folders = cr.persistedUriPermissions.filter { it.isReadPermission }.map { g -> Grant(g.uri, label(g.uri), DocumentsContract.isTreeUri(g.uri)) }.sortedBy { !it.isFolder }
+        if (everything()) return Sight(Access.ALL, Access.ALL, Access.ALL, folders, true)
         if (Build.VERSION.SDK_INT < 33) { val a = if (has(READ_EXTERNAL_STORAGE)) Access.ALL else Access.NONE; return Sight(a, a, a, folders) }
         val some = Build.VERSION.SDK_INT >= 34 && has(READ_MEDIA_VISUAL_USER_SELECTED)
         fun a(p: String) = if (has(p)) Access.ALL else if (some) Access.SOME else Access.NONE
@@ -62,16 +63,21 @@ class Scanner(private val ctx: Context) {
         val s = sight(); val types = buildList {
             if (s.photos != Access.NONE) add(FileColumns.MEDIA_TYPE_IMAGE); if (s.videos != Access.NONE) add(FileColumns.MEDIA_TYPE_VIDEO); if (s.audio != Access.NONE) add(FileColumns.MEDIA_TYPE_AUDIO) }
         if (types.isEmpty()) return emptyList()
-        return query("${FileColumns.MEDIA_TYPE} IN (${types.joinToString(",")})", MediaStore.MATCH_EXCLUDE, onFound)
+        // Folders are in Android's list too, but have no type of their own.
+        val where = "${FileColumns.MEDIA_TYPE} IN (${types.joinToString(",")})" + if (s.everything) " OR ${FileColumns.MIME_TYPE} IS NOT NULL" else ""
+        fun List<FileItem>.tidyable() = filter { it.source != Source.FILE || !PathKey.leaveAlone(it.folder, it.name) }
+        return query(where, MediaStore.MATCH_EXCLUDE) { l -> l.tidyable().let { if (it.isNotEmpty()) onFound(it) } }.tidyable()
     }
 
     /** The current truth about particular files, straight from Android. Missing entries are gone, trashed or out of sight. */
     fun fresh(files: Collection<FileItem>): Map<String, FileItem> {
         val out = HashMap<String, FileItem>()
-        files.filter { it.source == Source.MEDIA }.map { ContentUris.parseId(Uri.parse(it.id)) }.chunked(500).forEach { l -> query("${FileColumns._ID} IN (${l.joinToString(",")})", MediaStore.MATCH_EXCLUDE) {}.forEach { out[it.id] = it } }
+        files.filter { it.source != Source.DOC }.map { ContentUris.parseId(Uri.parse(it.id)) }.chunked(500).forEach { l -> query("${FileColumns._ID} IN (${l.joinToString(",")})", MediaStore.MATCH_EXCLUDE) {}.forEach { out[it.id] = it } }
         files.filter { it.source == Source.DOC }.forEach { f -> doc(Uri.parse(f.id))?.let { out[f.id] = it } }
         return out
     }
+    /** Without all-files access Android won't talk about these at all, which isn't the same as them being gone. */
+    fun canAsk(id: String) = everything() || !id.startsWith(FILES)
     /** Which of these are in Android's trash right now, with the time Android will clear each one. */
     fun inTrash(ids: Collection<String>): Map<String, Pair<FileItem, Long>> = HashMap<String, Pair<FileItem, Long>>().apply {
         ids.filter { it.startsWith("content://media/") }.map { ContentUris.parseId(Uri.parse(it)) }.chunked(500).forEach { l ->
@@ -81,14 +87,14 @@ class Scanner(private val ctx: Context) {
     private fun query(where: String, trashed: Int, onFound: (List<FileItem>) -> Unit) = query(where, trashed, { _, _ -> }, onFound)
     private fun query(where: String, trashed: Int, each: (FileItem, Cursor) -> Unit, onFound: (List<FileItem>) -> Unit): List<FileItem> = askAndroid {
         val args = Bundle().apply { putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, where); putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, trashed) }
-        val out = ArrayList<FileItem>()
+        val out = ArrayList<FileItem>(); val all = everything()
         cr.query(MediaStore.Files.getContentUri(VOLUME), COLS, args, null)?.let { it.use { c ->
             var from = 0
             while (c.moveToNext()) {
-                val type = when (c.getInt(1)) { FileColumns.MEDIA_TYPE_IMAGE -> FileType.IMAGE; FileColumns.MEDIA_TYPE_VIDEO -> FileType.VIDEO; FileColumns.MEDIA_TYPE_AUDIO -> FileType.AUDIO; else -> continue }
-                val base = when (type) { FileType.IMAGE -> MediaStore.Images.Media.getContentUri(VOLUME); FileType.VIDEO -> MediaStore.Video.Media.getContentUri(VOLUME); else -> MediaStore.Audio.Media.getContentUri(VOLUME) }
+                val type = when (c.getInt(1)) { FileColumns.MEDIA_TYPE_IMAGE -> FileType.IMAGE; FileColumns.MEDIA_TYPE_VIDEO -> FileType.VIDEO; FileColumns.MEDIA_TYPE_AUDIO -> FileType.AUDIO; else -> if (!all) continue else null }
+                val base = when (type) { null -> MediaStore.Files.getContentUri(VOLUME); FileType.IMAGE -> MediaStore.Images.Media.getContentUri(VOLUME); FileType.VIDEO -> MediaStore.Video.Media.getContentUri(VOLUME); else -> MediaStore.Audio.Media.getContentUri(VOLUME) }
                 val name = c.getString(2) ?: "unnamed"; val folder = c.getString(3).orEmpty().trim('/')
-                val f = FileItem(ContentUris.withAppendedId(base, c.getLong(0)).toString(), Source.MEDIA, type, name, folder, c.getLong(4), c.getLong(5) * 1000, c.getLong(6) * 1000, c.getLong(7).takeIf { it > 0 },
+                val f = FileItem(ContentUris.withAppendedId(base, c.getLong(0)).toString(), if (type == null) Source.FILE else Source.MEDIA, type ?: typeOf(c.getString(8).orEmpty()), name, folder, c.getLong(4), c.getLong(5) * 1000, c.getLong(6) * 1000, c.getLong(7).takeIf { it > 0 },
                     c.getString(8).orEmpty(), c.getInt(9), c.getInt(10), c.getInt(11) == 1, PathKey.of("primary", folder, name))
                 out += f; each(f, c)
                 if (out.size - from >= 100) { onFound(out.subList(from, out.size).toList()); from = out.size }
@@ -119,12 +125,17 @@ class Scanner(private val ctx: Context) {
     private fun item(u: Uri, c: Cursor): FileItem {
         val id = c.getString(0); val shown = c.getString(1) ?: "unnamed"; val mime = c.getString(2).orEmpty()
         val place = if (u.authority == EXTERNAL) PathKey.fromDocId(id) else if (id.startsWith("raw:")) PathKey.fromRawDocId(id) else null
-        val type = when { mime.startsWith("image/") -> FileType.IMAGE; mime.startsWith("video/") -> FileType.VIDEO; mime.startsWith("audio/") -> FileType.AUDIO; mime.startsWith("text/") || mime.startsWith("application/") && mime != "application/octet-stream" -> FileType.DOCUMENT; else -> FileType.OTHER }
+        val type = typeOf(mime)
         return FileItem(u.toString(), Source.DOC, type, place?.third ?: shown, place?.second ?: "Download", if (c.isNull(3)) 0 else c.getLong(3), if (c.isNull(4)) 0 else c.getLong(4), mime = mime, key = place?.let { PathKey.of(it.first, it.second, it.third) })
     }
 
+    private fun typeOf(mime: String) = when { mime.startsWith("image/") -> FileType.IMAGE; mime.startsWith("video/") -> FileType.VIDEO; mime.startsWith("audio/") -> FileType.AUDIO; mime.startsWith("text/") || mime.startsWith("application/") && mime != "application/octet-stream" -> FileType.DOCUMENT; else -> FileType.OTHER }
+
     companion object {
         const val VOLUME = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        private const val FILES = "content://media/$VOLUME/file/"
+        /** All-files access. Tests swap this out. */
+        internal var everything: () -> Boolean = { android.os.Environment.isExternalStorageManager() }
         const val EXTERNAL = "com.android.externalstorage.documents"
         const val DOWNLOADS = "com.android.providers.downloads.documents"
         private val COLS = arrayOf(FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.RELATIVE_PATH, FileColumns.SIZE, FileColumns.DATE_MODIFIED, FileColumns.DATE_ADDED, FileColumns.DATE_TAKEN, FileColumns.MIME_TYPE, FileColumns.WIDTH, FileColumns.HEIGHT, FileColumns.IS_FAVORITE, FileColumns.DATE_EXPIRES)

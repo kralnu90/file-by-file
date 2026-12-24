@@ -209,6 +209,7 @@ private fun within(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 
         if (copies > 1) T("There are $copies identical copies of this.", 16)
         if (f.favourite) T("A favourite in your gallery${if (prot) ", so it's protected." else ", but you unprotected it."}", 16) else if (prot) T("Protected. It stays off the floor and out of the bin.", 16)
         if (f.source == Source.DOC) T("This is in a folder you shared. Those have no trash, so binning it means deleting for good, and you'll be asked separately.", 16, 0xFFA02A42)
+        if (f.mayBelongToAnApp) T("This isn't in Download or Documents, so an app may have put it there. If you don't recognise it, keep it.", 16, 0xFFA02A42)
         extra?.invoke()
         if (to != null && !prot) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Keep", modifier = Modifier.weight(1f)) { to(Pile.KEEP) }; Btn("Bin", modifier = Modifier.weight(1f)) { to(Pile.BIN) }; Btn("Later", modifier = Modifier.weight(1f)) { to(Pile.LATER) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

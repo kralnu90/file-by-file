@@ -26,7 +26,7 @@ object Buckets {
         fun age(f: FileItem) = lib.now - f.date
         val videos = ok.filter { it.type == FileType.VIDEO }
         val out = listOf(
-            Bucket("exact", BucketKind.EXACT, "Exact duplicates", "Identical copies. One of each always stays.", extras, extras.mapTo(HashSet()) { it.id }, exact = exact, emptyText = if (older.isEmpty()) "No exact duplicates found." else "No exact duplicates among files$older."),
+            Bucket("exact", BucketKind.EXACT, "Exact duplicates", "Identical copies. One of each always stays.", extras, extras.filter { !it.mayBelongToAnApp }.mapTo(HashSet()) { it.id }, exact = exact, emptyText = if (older.isEmpty()) "No exact duplicates found." else "No exact duplicates among files$older."),
             Bucket("similar", BucketKind.SIMILAR, "Photos that look similar", "Not identical, so have a look before choosing.", similar.flatMap { it.files }, similar = similar, emptyText = if (older.isEmpty()) "No lookalikes found." else "No lookalikes among photos$older."),
             Bucket("shots-old", BucketKind.SCREENSHOTS, "Screenshots older than a year", "Mostly forgotten.", shots.filter { age(it) >= 365 * DAY_MS }, emptyText = "No old screenshots. Tidy!"),
             Bucket("shots-mid", BucketKind.SCREENSHOTS, "Screenshots, 6 to 12 months old", "Probably done with.", shots.filter { age(it) in 182 * DAY_MS until 365 * DAY_MS }, emptyText = "None from that stretch."),

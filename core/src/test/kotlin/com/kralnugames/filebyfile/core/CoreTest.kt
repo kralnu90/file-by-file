@@ -175,31 +175,31 @@ class CoreTest {
     private fun binned(vararg f: FileItem) = f.associate { it.id to Decision(Pile.BIN, NOW, it.stamp, 1) }
     private fun go(a: Approval) = (a as Approval.Go)
     @Test fun gateLetsReviewedFilesThrough() {
-        val fs = (1..2500).map { file("f$it") }; val l = lib(fs, dec = binned(*fs.toTypedArray())); val g = go(TrashGate.approve(TrashGate.review(l), l, false, false) { it })
+        val fs = (1..2500).map { file("f$it") }; val l = lib(fs, dec = binned(*fs.toTypedArray())); val g = go(TrashGate.approve(TrashGate.review(l), l, Way.ASKED, false) { it })
         assertEquals(2500, g.plan.files.size); assertEquals(3, g.plan.batches.size); assertFalse(g.plan.permanent)
     }
     @Test fun gateBlocksProtectedUnseenAndEmpty() {
         val a = file("a"); val b = file("b"); val l = lib(listOf(a, b), dec = binned(a, b))
-        assertTrue(TrashGate.approve(TrashGate.review(lib(listOf(a, b), dec = binned(a))), l, false, false) { it } is Approval.No)
-        val p = lib(listOf(a, b), dec = binned(a, b), prot = setOf("a")); assertEquals(listOf(a), TrashGate.review(p).blocked); assertTrue(TrashGate.approve(TrashGate.review(p), p, false, false) { it } is Approval.No)
-        val e = lib(listOf(a)); assertTrue(TrashGate.approve(TrashGate.review(e), e, false, false) { it } is Approval.No)
+        assertTrue(TrashGate.approve(TrashGate.review(lib(listOf(a, b), dec = binned(a))), l, Way.ASKED, false) { it } is Approval.No)
+        val p = lib(listOf(a, b), dec = binned(a, b), prot = setOf("a")); assertEquals(listOf(a), TrashGate.review(p).blocked); assertTrue(TrashGate.approve(TrashGate.review(p), p, Way.ASKED, false) { it } is Approval.No)
+        val e = lib(listOf(a)); assertTrue(TrashGate.approve(TrashGate.review(e), e, Way.ASKED, false) { it } is Approval.No)
     }
     @Test fun gateHoldsBackAnythingThatChanged() {
         val fs = listOf("gone", "edited", "faved", "fine").map { file(it) }; val l = lib(fs, dec = binned(*fs.toTypedArray()))
-        val g = go(TrashGate.approve(TrashGate.review(l), l, false, false) { f -> when (f.id) { "gone" -> null; "edited" -> f.copy(size = 5); "faved" -> f.copy(favourite = true); else -> f } })
+        val g = go(TrashGate.approve(TrashGate.review(l), l, Way.ASKED, false) { f -> when (f.id) { "gone" -> null; "edited" -> f.copy(size = 5); "faved" -> f.copy(favourite = true); else -> f } })
         assertEquals(listOf("fine"), g.plan.files.map { it.id }); assertEquals(3, g.held.size)
     }
     @Test fun gateNeverRemovesTheLastCopyByAccident() {
         val a = file("a"); val b = file("b"); val sha = mapOf("a" to "x", "b" to "x"); val l = lib(listOf(a, b), sha, binned(b))
-        assertTrue(TrashGate.approve(TrashGate.review(l), l, false, false) { if (it.id == "a") null else it } is Approval.No)
-        assertEquals(1, go(TrashGate.approve(TrashGate.review(l), l, false, false) { it }).plan.files.size)
+        assertTrue(TrashGate.approve(TrashGate.review(l), l, Way.ASKED, false) { if (it.id == "a") null else it } is Approval.No)
+        assertEquals(1, go(TrashGate.approve(TrashGate.review(l), l, Way.ASKED, false) { it }).plan.files.size)
         assertEquals(2, TrashGate.review(lib(listOf(a, b), sha, binned(a, b))).lastCopies.size)
     }
     @Test fun permanentDeletesAreSeparateAndNeedTheirOwnYes() {
         val m = file("m"); val d = file("d", source = Source.DOC, folder = "Bills"); val l = lib(listOf(m, d), dec = binned(m, d)); val r = TrashGate.review(l)
-        assertEquals(listOf("m"), go(TrashGate.approve(r, l, false, true) { it }).plan.files.map { it.id })
-        assertTrue(TrashGate.approve(r, l, true, false) { it } is Approval.No)
-        val g = go(TrashGate.approve(r, l, true, true) { it }); assertEquals(listOf("d"), g.plan.files.map { it.id }); assertTrue(g.plan.permanent)
+        assertEquals(listOf("m"), go(TrashGate.approve(r, l, Way.ASKED, true) { it }).plan.files.map { it.id })
+        assertTrue(TrashGate.approve(r, l, Way.FOR_GOOD, false) { it } is Approval.No)
+        val g = go(TrashGate.approve(r, l, Way.FOR_GOOD, true) { it }); assertEquals(listOf("d"), g.plan.files.map { it.id }); assertTrue(g.plan.permanent)
     }
     @Test fun twentyThousandFilesStayQuick() {
         val r = java.util.Random(1); val fs = (1..20_000).map { file("f$it", 1000L + it % 9000, days = 60 + it % 900, folder = if (it % 4 == 0) "Pictures/Screenshots" else "DCIM/Camera") }
@@ -211,5 +211,21 @@ class CoreTest {
         val a = file("a", days = 1); val b = file("b", days = 1); val l = lib(listOf(a, b), mapOf("a" to "x", "b" to "x")); val e = Buckets.all(l).first { it.id == "exact" }
         assertTrue(e.files.isEmpty()); assertEquals(2, Buckets.leftOut(l)); assertEquals("No exact duplicates among files older than 30 days.", e.emptyText)
         assertEquals("No exact duplicates found.", Buckets.all(lib(listOf(file("old", days = 90)))).first { it.id == "exact" }.emptyText)
+    }
+    @Test fun filesAndroidWontAskAboutNeedTheirOwnYesAndNeverSkipTheTrash() {
+        val m = file("m"); val z = file("z", source = Source.FILE, folder = "Download"); val d = file("d", source = Source.DOC, folder = "Bills"); val l = lib(listOf(m, z, d), dec = binned(m, z, d)); val r = TrashGate.review(l)
+        assertEquals(listOf("z"), r.unasked.map { it.id }); assertTrue(TrashGate.approve(r, l, Way.UNASKED, false) { it } is Approval.No)
+        val g = go(TrashGate.approve(r, l, Way.UNASKED, true) { it }); assertEquals(listOf("z"), g.plan.files.map { it.id }); assertFalse(g.plan.permanent)
+        assertEquals(listOf("m"), go(TrashGate.approve(r, l, Way.ASKED, true) { it }).plan.files.map { it.id }); assertEquals(listOf("d"), go(TrashGate.approve(r, l, Way.FOR_GOOD, true) { it }).plan.files.map { it.id })
+        val p = lib(listOf(z), dec = binned(z), prot = setOf("z")); assertTrue(TrashGate.approve(TrashGate.review(p), p, Way.UNASKED, true) { it } is Approval.No)
+    }
+    @Test fun appFilesAreLeftAlone() {
+        for ((d, n) in listOf("Android/media/com.whatsapp/WhatsApp/Databases" to "msgstore.db.crypt14", "WhatsApp/Databases" to "x.txt", "Download" to ".hidden", "DCIM/.thumbnails" to "a.jpg", "Documents" to "passwords.kdbx", "Game/Backups" to "save1.zip", "Download" to "chats.crypt15")) assertTrue("$d/$n", PathKey.leaveAlone(d, n))
+        for ((d, n) in listOf("Download" to "plans.zip", "Documents/Bills" to "bill.pdf", "" to "notes.txt", "Download/android" to "app.apk")) assertFalse("$d/$n", PathKey.leaveAlone(d, n))
+    }
+    @Test fun aFileWithATrashBeatsTheSameFileWithout() { val doc = file("doc", source = Source.DOC, folder = "Bills").copy(key = "k"); val f = doc.copy(id = "file", source = Source.FILE); assertEquals(listOf("file"), PathKey.mergeViews(listOf(doc, f)).map { it.id }) }
+    @Test fun copiesAnAppMightNeedStartUnticked() {
+        val fs = listOf(file("a", source = Source.FILE, folder = "Download", days = 300), file("b", source = Source.FILE, folder = "Download", days = 200), file("c", source = Source.FILE, folder = "SomeGame", days = 100)); val e = Buckets.all(lib(fs, fs.associate { it.id to "x" })).first { it.id == "exact" }
+        assertEquals(setOf("b", "c"), e.files.mapTo(HashSet()) { it.id }); assertEquals(setOf("b"), e.preselect)
     }
 }

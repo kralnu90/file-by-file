@@ -4,8 +4,12 @@ const val DAY_MS = 86_400_000L
 const val MB = 1_000_000L
 const val GB = 1_000_000_000L
 
-/** How a file is reached. MEDIA can go to Android's trash. DOC (a picked folder or file) can only be deleted for good. */
-enum class Source { MEDIA, DOC }
+/**
+ * How a file is reached. MEDIA goes to Android's trash and Android asks first. DOC (a picked folder or file) can only be deleted for good.
+ * FILE is anything else, seen only with all-files access: it goes to Android's trash too, but Android doesn't ask, so the app must.
+ * Saved by position, so only ever add to the end.
+ */
+enum class Source { MEDIA, DOC, FILE }
 
 enum class FileType { IMAGE, VIDEO, AUDIO, DOCUMENT, OTHER }
 
@@ -39,7 +43,7 @@ data class FileItem(
 ) {
     val category: Category get() = when {
         inFolder("download") -> Category.DOWNLOADS
-        source == Source.DOC -> Category.DOCUMENTS
+        source == Source.DOC || type == FileType.DOCUMENT -> Category.DOCUMENTS
         isScreenshot -> Category.SCREENSHOTS
         type == FileType.IMAGE -> Category.PHOTOS
         type == FileType.VIDEO -> Category.VIDEOS
@@ -48,6 +52,8 @@ data class FileItem(
     }
     val isScreenshot: Boolean get() = type == FileType.IMAGE &&
         (folder.split('/').any { it.equals("screenshots", true) || it.equals("screenshot", true) } || name.startsWith("screenshot", true))
+    /** Not in a place people put things themselves, so an app may well be relying on it. */
+    val mayBelongToAnApp: Boolean get() = source == Source.FILE && !inFolder("Download") && !inFolder("Documents")
     val isCameraOriginal: Boolean get() = folder.startsWith("DCIM", true) && !isScreenshot
     /** When the thing was made. */
     val date: Long get() = taken?.takeIf { it > 0 } ?: modified

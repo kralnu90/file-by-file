@@ -27,9 +27,21 @@ object PathKey {
         return Triple("primary", rel.substringBeforeLast('/', ""), rel.substringAfterLast('/'))
     }
 
-    /** One entry per physical file. The gallery view wins because those files can go to the trash instead of being deleted for good. */
+    /**
+     * Things all-files access would show that nobody should be asked to tidy: hidden files, anything under Android/, and app backups
+     * and databases (a chat backup looks like clutter and isn't). They're left out altogether, so they can't be binned by mistake.
+     */
+    fun leaveAlone(folder: String, name: String): Boolean {
+        val p = folder.split('/').filter { it.isNotEmpty() }
+        return name.startsWith(".") || p.any { it.startsWith(".") || it.lowercase() in APP_FOLDERS } || p.firstOrNull().equals("Android", true) ||
+            APP_ENDINGS.any { name.endsWith(it, true) } || Regex("(?i)\\.crypt\\d*$").containsMatchIn(name)
+    }
+    private val APP_FOLDERS = setOf("backup", "backups", "database", "databases")
+    private val APP_ENDINGS = listOf(".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".kdbx", ".bak")
+
+    /** One entry per physical file. A view that leads to the trash wins over one that would mean deleting for good. */
     fun mergeViews(files: List<FileItem>): List<FileItem> {
         val seen = HashSet<String>()
-        return files.sortedBy { it.source }.filter { it.key == null || seen.add(it.key) }
+        return files.sortedBy { when (it.source) { Source.MEDIA -> 0; Source.FILE -> 1; Source.DOC -> 2 } }.filter { it.key == null || seen.add(it.key) }
     }
 }

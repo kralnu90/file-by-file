@@ -20,6 +20,13 @@ A bug here deletes family photos. So:
 - Decisions store the file's place, size and date. If any changes, the decision is dropped, so a stale "bin" can't land on a different file.
 - A file seen both through the gallery and through a shared folder is one file (`PathKey`). Otherwise it would look like its own duplicate.
 
+## All-files access
+- Off by default, switched on by hand in Android's settings. Kris approved it after v0.2.0; the first brief had ruled it out. Google reviews it strictly, so think again before any Play Store release.
+- It adds a third `Source`, `FILE`: things Android's gallery view doesn't cover. They go to Android's own trash by setting `IS_TRASHED`, never to deletion. Android doesn't ask about those, so `Way.UNASKED` in the gate demands the app's own tick first.
+- `PathKey.leaveAlone` keeps hidden files, everything under `Android/`, and backups and databases out of the lists entirely. A WhatsApp backup looks like clutter and isn't.
+- Copies outside Download and Documents are listed as duplicates but start unticked, because an app may need them.
+- The same file has a different address with the switch on and off, so protection is matched by where the file lives too. With it off, those files in the trash can't be seen, which isn't the same as gone (`Scanner.canAsk`).
+
 ## Apps
 - `core/Apps.kt`: `AppGate` decides what may be offered (never a system app, never this one) and is the only thing that can make an `UninstallPlan`. `data/Apps.kt` lists apps and builds Android's uninstall request from a plan, nothing else.
 - Uninstalling has no trash and takes the app's data, so it has its own warning and tick box, then Android asks about each app. Saying no stops the run. An app is only called gone once Android no longer has it.
@@ -43,8 +50,8 @@ A bug here deletes family photos. So:
 - Bins over 1,000 files need more than one Android confirmation, because Android passes the list in one parcel with a size limit.
 
 ## Android's limits, not ours
-- Android won't let an app see PDFs, zips and the like in Download, or let anyone share the whole Download folder. You can pick a folder inside it, or pick files (hold one, Select all).
-- Folders shared by hand have no trash. Deleting there is permanent, so it has its own list, warning and tick box.
+- Without all-files access, Android won't let an app see PDFs, zips and the like in Download, or let anyone share the whole Download folder. You can pick a folder inside it, or pick files (hold one, Select all).
+- Without all-files access, folders shared by hand have no trash. Deleting there is permanent, so it has its own list, warning and tick box.
 - Trashed files still take up space until Android clears them after about 30 days, or you empty the trash in your gallery or files app. There's no standard "open trash" button, so the app says so and offers "In the trash", where files can be put back.
 - Favourites are only known if your gallery app tells Android. Google Photos often doesn't.
 

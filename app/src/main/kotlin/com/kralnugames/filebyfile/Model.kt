@@ -94,10 +94,13 @@ class Model(private val app: Application) {
     // ---- library ----
     private fun rebuild(files: List<FileItem> = lib.files) {
         val stamps = files.associate { it.id to it.stamp }
-        lib = Library(files, analyser.known(files), book.decisions, protection.filter { it.third == 1 }.mapTo(HashSet()) { it.first },
+        // The same file gets a new address when all-files access is switched on or off. Protection goes by where it lives as well, so it can't slip off.
+        val guarded = protection.filter { it.third == 1 }; val places = guarded.mapTo(HashSet()) { placeOf(it.second) }
+        lib = Library(files, analyser.known(files), book.decisions, guarded.mapTo(HashSet()) { it.first }.apply { files.forEach { if (it.key != null && it.key in places) add(it.id) } },
             protection.filter { it.third == -1 && stamps[it.first] == it.second }.mapTo(HashSet()) { it.first }, Rules(settings.oldDays, settings.recentDays), sessionId, System.currentTimeMillis())
         changed()
     }
+    private fun placeOf(stamp: String) = stamp.substringBeforeLast('|').substringBeforeLast('|')
     private fun changed() {
         current?.let { s -> db.moveTiles(s.id, s.settle(lib)) }; floorTick++; canUndo = book.canUndo
         overviewJob?.cancel(); val l = lib; val t = totals; val c = choices
@@ -180,7 +183,9 @@ class Model(private val app: Application) {
         return o.changed
     }
     fun undo() { val s = book.undo() ?: return; lib = lib.with(book.decisions, sessionId); changed(); message = "Undone: ${s.label}"; sound.play(Fx.UNDO) }
-    fun protect(f: FileItem, on: Boolean) { db.protect(f, on); protection = protection.filter { it.first != f.id } + Triple(f.id, f.stamp, if (on) 1 else -1); if (on && lib.pileOf(f.id) == Pile.BIN) book.apply(mapOf(f to null), lib, sessionId, System.currentTimeMillis(), "took ${f.name} out of the bin"); rebuild() }
+    fun protect(f: FileItem, on: Boolean) {
+        val twins = protection.filter { it.first != f.id && placeOf(it.second) == placeOf(f.stamp) }; twins.forEach { db.protect(f.copy(id = it.first), on) }
+        db.protect(f, on); protection = protection.filter { it.first != f.id && it !in twins } + twins.map { it.copy(second = f.stamp, third = if (on) 1 else -1) } + Triple(f.id, f.stamp, if (on) 1 else -1); if (on && lib.pileOf(f.id) == Pile.BIN) book.apply(mapOf(f to null), lib, sessionId, System.currentTimeMillis(), "took ${f.name} out of the bin"); rebuild() }
     fun chooseCopy(sha: String, f: FileItem) { choices = choices + (sha to f.id); db.choose(sha, f.id); current?.let { s -> s.tiles.filter { t -> t.isStack && f.id in t.ids }.forEach { t -> s.rekeep(t.seq, f.id)?.let { db.moveTiles(s.id, listOf(it)) } } }; changed() }
 
     // ---- sessions ----
@@ -202,7 +207,8 @@ class Model(private val app: Application) {
     fun answered(yes: Boolean) { answer?.complete(yes); answer = null }
 
     /** [shown] is what was on the review screen when the button was pressed. */
-    fun moveBin(shown: BinReview, permanent: Boolean, understood: Boolean) {
+    fun moveBin(shown: BinReview, way: Way, understood: Boolean) {
+        val permanent = way == Way.FOR_GOOD
         if (busy != null || trashJob?.isActive == true) return
         val wasScanning = scan.stage != Stage.IDLE; if (wasScanning) stopScan()
         trashJob = scope.launch {
@@ -211,12 +217,16 @@ class Model(private val app: Application) {
                 val shas = shown.files.mapNotNull { lib.analysis[it.id]?.sha256 }.toSet()
                 val asked = shown.files + lib.files.filter { lib.analysis[it.id]?.sha256 in shas }
                 val fresh = withContext(Dispatchers.IO) { scanner.fresh(asked.distinctBy { it.id }) }
-                val go = when (val a = withContext(Dispatchers.Default) { TrashGate.approve(shown, lib, permanent, understood) { fresh[it.id] } }) { is Approval.No -> { message = a.why; return@launch }; is Approval.Go -> a }
+                val go = when (val a = withContext(Dispatchers.Default) { TrashGate.approve(shown, lib, way, understood) { fresh[it.id] } }) { is Approval.No -> { message = a.why; return@launch }; is Approval.Go -> a }
                 val before = withContext(Dispatchers.IO) { scanner.totals() }; val moved = ArrayList<FileItem>(); val failed = ArrayList(go.held); var no = false
                 if (permanent) {
                     busy = "Deleting…"
                     withContext(Dispatchers.IO) { go.plan.files.forEach { f -> mover.deleteForGood(go.plan, f)
                         try { if (f.id in scanner.fresh(listOf(f))) failed += Held(f, "Its folder wouldn't let go of it.") else moved += f } catch (e: NoAnswer) { failed += Held(f, UNSURE) } } }
+                } else if (way == Way.UNASKED) {
+                    busy = "Moving to the trash…"
+                    val t = try { withContext(Dispatchers.IO) { go.plan.files.forEach { mover.trashUnasked(go.plan, it) }; scanner.inTrash(go.plan.files.map { it.id }) } } catch (e: NoAnswer) { null }
+                    go.plan.files.forEach { f -> if (t == null) failed += Held(f, UNSURE) else if (f.id in t) moved += f else failed += Held(f, "Android didn't move it.") }
                 } else for (i in go.plan.batches.indices) {
                     val batch = go.plan.batches[i]; busy = if (go.plan.batches.size > 1) "Part ${i + 1} of ${go.plan.batches.size}: waiting for Android…" else "Waiting for Android…"
                     val yes = confirm(withContext(Dispatchers.IO) { mover.trashRequest(go.plan, i) }); busy = "Checking what moved…"
@@ -233,14 +243,17 @@ class Model(private val app: Application) {
             } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null; if (wasScanning || report?.failed?.any { it.why == UNSURE } == true) startScan() }
         }
     }
-    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t }); ids.mapNotNull { t[it] } } } catch (e: NoAnswer) { message = NO_ANSWER } } }
+    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t && scanner.canAsk(it) }); ids.mapNotNull { t[it] } } } catch (e: NoAnswer) { message = NO_ANSWER } } }
     fun restore(files: List<FileItem>) {
         if (files.isEmpty() || busy != null) return
         trashJob = scope.launch { busy = "Waiting for Android…"; try {
-            var back = 0; var lost = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); 
+            var back = 0; var lost = 0
+            val (unasked, asked) = files.partition { it.source == Source.FILE }
+            if (unasked.isNotEmpty()) { val here = withContext(Dispatchers.IO) { unasked.forEach { mover.restoreUnasked(it) }; scanner.fresh(unasked) }; val b = unasked.filter { it.id in here }; back += b.size; lost += unasked.size - b.size; db.untrash(b.map { it.id }) }
+            for (l in asked.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); 
                 // Only files Android shows back in place count. One that has merely dropped off the trash list might be anywhere.
                 val here = withContext(Dispatchers.IO) { scanner.fresh(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
-            message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in your gallery's trash." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
+            message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in the trash of your gallery or files app." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
         } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
     }
 

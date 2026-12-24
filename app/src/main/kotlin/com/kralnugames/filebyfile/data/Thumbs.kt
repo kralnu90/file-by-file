@@ -28,7 +28,7 @@ class Thumbs(private val ctx: Context) {
         return withContext(lane) {
             try {
                 val u = Uri.parse(f.id)
-                val b: Bitmap? = if (f.source == Source.MEDIA) ctx.contentResolver.loadThumbnail(u, Size(px, px), null) else DocumentsContract.getDocumentThumbnail(ctx.contentResolver, u, Point(px, px), null)
+                val b: Bitmap? = if (f.source != Source.DOC) ctx.contentResolver.loadThumbnail(u, Size(px, px), null) else DocumentsContract.getDocumentThumbnail(ctx.contentResolver, u, Point(px, px), null)
                 b?.asImageBitmap()?.also { cache.put("${f.stamp}@$px", it) } ?: run { none += f.stamp; null }
             } catch (e: Exception) { none += f.stamp; null }
         }

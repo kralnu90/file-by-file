@@ -60,7 +60,10 @@ def media(): # Google's own images keep the media index under another name
     p='/data/data/com.google.android.providers.media.module/databases/external.db'; return p if 'external.db' in sh(f'ls {p} 2>/dev/null') else '/data/data/com.android.providers.media.module/databases/external.db'
 def sql(q,db=None): db=db or media(); return sh(f'sqlite3 {db} "{q}"').strip()
 def mine(q): return sql(q,f'/data/data/{PKG}/databases/filebyfile.db')
-def app(): stop(); sh('am force-stop com.android.documentsui; am force-stop com.google.android.documentsui'); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); wait('Your phone is',20); time.sleep(.6)
+def app():
+    stop(); sh('am force-stop com.android.documentsui; am force-stop com.google.android.documentsui'); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); 
+    if not wait('Your phone is',20) and wait("isn't responding",1): tap('^Wait$'); wait('Your phone is',30)   # some other app on a slow test phone, not ours: ours is checked in health
+    time.sleep(.6)
 def stop(): sh(f'am force-stop {PKG}'); time.sleep(.4)
 exp=lambda: json.loads((WORK/'expected.json').read_text())
 def cat(rel,f): 
@@ -230,8 +233,10 @@ def big():
     n=wait('^Now: '); ok(bool(n),'next wave: '+(n[0] if n else '?')); shot('next-wave'); tap('^Keep going$'); time.sleep(2); shot('second-wave'); tap('^Menu$'); tap('^Finish'); time.sleep(2); scroll(); tap('^Home$')
 def protect():
     app(); tap('^Buckets$'); scroll_to('^Videos over 500 MB$'); tap('^Videos over 500 MB$'); m=wait('holiday_boulder'); sh(f'input swipe {mid(m[1])[0]} {mid(m[1])[1]-150} {mid(m[1])[0]} {mid(m[1])[1]-150} 900'); time.sleep(1); shot('file-info'); tap('^Protect$'); time.sleep(1.5); back(); x=texts(); i=next((i for i,t in enumerate(x) if t=='Videos over 500 MB'),None)
-    if i is None: scroll_to('^Videos over 500 MB$'); x=texts(); i=x.index('Videos over 500 MB')
-    ok('boulders' in x[i+1],'protected video has left its bucket: '+x[i+1])
+    for _ in range(9): # it has gone to the bottom of the list, and the line under it matters
+        if i is not None and i+1<len(x): break
+        scroll(); x=texts(); i=next((i for i,t in enumerate(x) if t=='Videos over 500 MB'),None)
+    ok(i is not None and i+1<len(x) and 'boulders' in x[i+1],f'protected video has left its bucket: {x[i+1:i+2] if i is not None else x}')
 def folder():
     """Share one folder by hand. It also holds a photo the gallery already knows, which must still count once."""
     app(); tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); scroll_to('^Pick a folder$'); tap('^Pick a folder$'); time.sleep(3); shot('android-picker')
@@ -279,15 +284,15 @@ def apps():
     for p,l in mk.items(): make_app(p,l)
     have=lambda: set(sh('pm list packages').split()); start=have(); sh(f'appops set {PKG} GET_USAGE_STATS default')
     app(); tap('^Apps$'); ok(bool(wait('Spare Game')),'lists the apps that were installed'); x=' | '.join(texts()); shot('apps'); ok(all(l in x for l in mk.values()),'all three are there'); ok('3 apps you installed' in x,'and nothing else: '+x[:160])
-    ok('Usage access' in x and 'at least' in x,'says sizes are only partly known without usage access')
+    ok('Full sizes and last opened' in x and 'at least' in x,'says sizes are only partly known without usage access')
     def choose():
         tap('Spare Game'); tap('Old Torch'); tap('^Uninstall 2…$'); time.sleep(1); tap('^Uninstall 2$'); time.sleep(1.5); ok(have()==start and bool(wait('no trash for apps',4)),'the button does nothing until the box is ticked'); tap('^I understand'); shot('apps-warning'); tap('^Uninstall 2$'); time.sleep(2); shot('android-asks-uninstall')
     choose(); tap('(?i)^cancel$'); ok(bool(wait('^Nothing uninstalled$')),'said no to Android: told nothing went'); shot('apps-said-no'); ok(have()==start,'and nothing did'); tap('^OK$')
     choose()
     for i in range(2): tap('(?i)^(ok|uninstall)$',30); time.sleep(3)
     ok(bool(wait('^2 apps uninstalled$',30)),'reports two uninstalled'); shot('apps-done'); ok(start-have()=={'package:com.example.sparegame','package:com.example.oldtorch'},f'Android agrees, and nothing else changed: {start-have()}'); tap('^OK$')
-    sh(f'appops set {PKG} GET_USAGE_STATS allow'); app(); tap('^Apps$'); wait('Keep Me'); time.sleep(1.5); x=' | '.join(texts()); shot('apps-usage-access'); ok('Usage access' not in x and 'at least' not in x and 'of used space' in x,'full sizes with usage access: '+x[:200])
-    tap('^Info$'); time.sleep(2); ok(bool(wait('Keep Me')) and not wait('^Your apps$',1),"Info opens Android's page for it"); shot('android-app-page')
+    sh(f'appops set {PKG} GET_USAGE_STATS allow'); app(); tap('^Apps$'); wait('Keep Me'); time.sleep(1.5); x=' | '.join(texts()); shot('apps-usage-access'); ok('Full sizes and last opened' not in x and 'at least' not in x and 'of used space' in x,'full sizes with usage access: '+x[:200])
+    tap('^Info$'); time.sleep(2); ok(bool(wait('Keep Me')) and not wait('^Your apps$',1),"Info opens Android's page for it"); shot('android-app-page'); back()
 def unseen():
     """With usage access, a file the app can't see must still turn up in the totals, at about the right size."""
     sh(f'appops set {PKG} GET_USAGE_STATS allow'); names=('Apps you installed',"Other apps, mostly the phone's own","Files it can't see",'Android itself and the rest')
@@ -303,6 +308,22 @@ def unseen():
     a=read(); shot('unseen-before'); ok(len(a)==5,f'shows what the unseen part is made of: {a}'); whole=a.pop('Not visible to File by File',0); ok(abs(sum(a.values())-whole)<whole*.02+1,f'the parts add up: {sum(a.values()):.0f} of {whole:.0f} MB')
     sh('mkdir -p /sdcard/Download; dd if=/dev/urandom of=/sdcard/Download/plans.zip bs=1048576 count=400; sync',170); time.sleep(4); b=read(); shot('unseen-after'); d=b.get(names[2],0)-a.get(names[2],0)
     ok(380<d<460,f'a 419 MB zip it cannot see shows up as {d:.0f} MB more'); ok(mine("select count(*) from file where name='plans.zip'")=='0','without claiming to have seen the file itself'); sh('rm /sdcard/Download/plans.zip')
+def everything():
+    """All-files access, switched on by hand in Android's settings: a PDF can be binned, really goes to Android's trash, and comes back."""
+    sh('mkdir -p /sdcard/Android/media/com.example.chat/Backups /sdcard/Download/.hidden'); put=lambda p,n: sh(f'dd if=/dev/urandom of="{p}" bs=1024 count={n}')
+    put('/sdcard/Download/plans.zip',900); put('/sdcard/Android/media/com.example.chat/Backups/chat.db.crypt14',300); put('/sdcard/Android/media/com.example.chat/notes.pdf',200); put('/sdcard/Download/.hidden/secret.pdf',100)
+    sh('sync; content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(3)
+    app(); ok(mine('select count(*) from file where source=2')=='0','sees none of them while the switch is off')
+    tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); time.sleep(1); shot('all-files-off'); scroll_to('^All files$'); tap('^Open that setting$'); time.sleep(2); shot('android-all-files'); tap('(?i)^(allow access to manage all files|allow management of all files)$'); time.sleep(1.5); shot('android-all-files-on'); back(); time.sleep(3)
+    app(); wait('Checking for|Looking (around|for)',60,gone=True); rows=mine('select name from file where source=2 order by name').split(); print('     now sees:',rows)
+    ok('plans.zip' in rows and all(f'bill_{i}.pdf' in rows for i in range(3)),'sees the zip and the PDFs'); ok(not [r for r in rows if r in ('chat.db.crypt14','notes.pdf','secret.pdf')],'leaves the chat backup, the app folder and the hidden file alone')
+    ok(mine("select count(*) from file where folder='Documents/Bills'")==str(len(sh('ls /sdcard/Documents/Bills').split())),'nothing in Bills counted twice')
+    before=trashed(); tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_2.pdf$'); xy(mid(m[1])); tap('^Bin$'); time.sleep(1); ok(bool(wait('go to trash first')),'says it goes to the trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
+    there=lambda: 'bill_2.pdf' in sh('ls /sdcard/Documents/Bills').split(); tap('^Bin pile waiting'); time.sleep(1); shot('bin-other-files'); ok(not [t for t in texts() if 'for good' in t],'nothing about deleting for good'); tap('^Move 1 other file to trash'); time.sleep(1); shot('other-files-question')
+    tap('^Move 1 to trash$'); time.sleep(1.5); ok(there() and trashed()==before,'the button does nothing until the box is ticked'); size0=sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]; tap("^I've checked them"); tap('^Move 1 to trash$'); ok(bool(wait('1 file moved to trash',30)),'app reports 1 moved'); shot('other-file-moved')
+    ok(not there() and trashed()==sorted(before+['bill_2.pdf']),f"it is in Android's own trash on the disk, not deleted: {trashed()}")
+    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); tap('^bill_2.pdf$'); tap('^Put 1 back$'); ok(bool(wait('1 file put back',20)),'app reports it put back'); ok(there() and trashed()==before and sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]==size0,'it is back where it was, unchanged')
+    sh('rm -rf /sdcard/Android/media/com.example.chat /sdcard/Download/.hidden /sdcard/Download/plans.zip')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
     for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
@@ -310,7 +331,7 @@ def health():
     log=adb('logcat','-d'); bad=[c for c in log.split('FATAL EXCEPTION')[1:]]; ours=[c for c in bad if f'Process: {PKG},' in c[:400]]; ok(not ours,'no crashes'); print(''.join('     crash: '+l[l.find('AndroidRuntime:')+15:][:230]+'\n' for c in bad for l in c.splitlines()[:26] if 'AndroidRuntime' in l),end='')
     print('     killed or died:',[l[-170:] for l in log.splitlines() if re.search(r'(Process|Killing).*'+re.escape(PKG)+r'.*(died|dep|anr|crash)|ANR in',l)][:6]); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,unseen,crowd,health]
+ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,unseen,everything,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:
