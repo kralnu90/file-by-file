@@ -47,7 +47,7 @@ fun DrawScope.frame(col: Long, w: Float) { drawRect(c(col), size = Size(size.wid
     val m = LocalModel.current; val src = remember { MutableInteractionSource() }; val down by src.collectIsPressedAsState()
     val inner: @Composable () -> Unit = { if (icon != null) Ic(icon, if (primary) 28.dp else 24.dp, if (on) INK else 0xFF8A7A90); if (label.isNotEmpty()) T(label, size, if (on) INK else 0xFF8A7A90, TextAlign.Center) }
     val mod = modifier.block(if (on) fill else 0xFFE3D2C0, if (fill == SUN) SUND else 0xFFD2AD7C, down).clickable(src, null, on, role = Role.Button) { m.sound.play(Fx.TAP); click() }.then(if (say != null) Modifier.semantics { contentDescription = say } else Modifier)
-        .defaultMinSize(48.dp, if (primary) 64.dp else 50.dp).padding(horizontal = 12.dp, vertical = 9.dp).offset(y = if (down) 3.dp else 0.dp)
+        .defaultMinSize(48.dp, if (primary) 64.dp else 50.dp).padding(horizontal = if (column) 4.dp else 12.dp, vertical = 9.dp).offset(y = if (down) 3.dp else 0.dp)
     if (column) Column(mod, Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) { inner() } else Row(mod, Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) { inner() }
 }
 

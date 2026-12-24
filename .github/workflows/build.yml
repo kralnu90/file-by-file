@@ -45,6 +45,13 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.1.0.apk
       - uses: actions/upload-artifact@v4
         with: { name: file-by-file, path: out/*.apk }
+      - name: Release build for the phone test, signed with a key that is thrown away
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/once.jks" -storepass throwaway -alias once -keyalg RSA -validity 2 -dname CN=test
+          FBF_KEYSTORE_FILE="$RUNNER_TEMP/once.jks" FBF_KEYSTORE_PASSWORD=throwaway FBF_KEY_ALIAS=once ./gradlew :app:assembleRelease
+          rm "$RUNNER_TEMP/once.jks"; mkdir -p check; cp app/build/outputs/apk/release/app-release.apk check/do-not-install.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: release-check-do-not-install, path: check, retention-days: 1 }
 
   rules:
     runs-on: ubuntu-latest
@@ -54,8 +61,11 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Safety and maths tests, lint
-        run: ./gradlew :core:test :app:lintDebug
+      - name: Safety and maths tests, every screen drawn, lint
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: app/build/pictures }
 
   phone:
     needs: build
@@ -66,11 +76,11 @@ jobs:
       matrix:
         api: [30, 33, 34, 36]
         part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages']
-        include: [{ api: 34, part: 'allow crowd' }]
+        include: [{ api: 34, part: 'allow crowd' }, { api: 34, part: 'allow duplicates restore quick finish folder pages', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
-        with: { name: file-by-file, path: out }
+        with: { name: "${{ matrix.release && 'release-check-do-not-install' || 'file-by-file' }}", path: out }
       - run: pip install pillow numpy
       - name: Let the emulator use hardware speed
         run: |
@@ -84,7 +94,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 tests/device_test.py out/file-by-file-v0.1.0-test.apk shots setup ${{ matrix.part }} health
+          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.1.0-test' }}.apk shots setup ${{ matrix.part }} health
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'phone-api${{ matrix.api }}-${{ strategy.job-index }}', path: shots }

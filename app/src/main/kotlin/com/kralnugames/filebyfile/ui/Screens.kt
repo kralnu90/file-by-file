@@ -36,7 +36,7 @@ import com.kralnugames.filebyfile.data.*
             Route.TRASH -> TrashScreen(); Route.HISTORY -> History(); Route.SETTINGS -> SettingsScreen(); Route.SIGHT -> SightScreen(); Route.PROTECTED -> ProtectedScreen()
             Route.MORE -> More(); Route.HOW -> How(); Route.NEWS -> News(); Route.CREDITS -> Credits(); Route.PRIVACY -> Privacy()
         }
-        if (r != Route.FLOOR) m.message?.let { t -> LaunchedEffect(t) { kotlinx.coroutines.delay(3500); if (m.message == t) m.message = null }
+        if (r != Route.FLOOR) m.message?.let { t -> LaunchedEffect(t) { kotlinx.coroutines.delay(5000); if (m.message == t) m.message = null }
             Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(10.dp).widthIn(max = 460.dp).fillMaxWidth().block(SUN).padding(14.dp, 11.dp, 14.dp, 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(t, 17, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }); if (m.canUndo && r != Route.HOME) Btn("Undo", size = 16) { m.undo() } } }
         m.busy?.let { b -> Box(Modifier.fillMaxSize().background(Color(0xB32B1D3A)).clickable(remember { MutableInteractionSource() }, null) {}, Alignment.Center) { Card(Modifier.padding(24.dp).widthIn(max = 360.dp)) { T(b, 20, align = TextAlign.Center, modifier = Modifier.fillMaxWidth()) } } }
     }
@@ -57,13 +57,14 @@ import com.kralnugames.filebyfile.data.*
         repeat(mess) { i -> val look = when (cats[i % cats.size]) { Category.PHOTOS -> Look.PHOTO; Category.VIDEOS -> if (i % 9 == 1) Look.BOULDER else Look.VIDEO; Category.SCREENSHOTS -> Look.SCREENSHOT; Category.AUDIO -> Look.AUDIO; else -> Look.BOX }; val a = Art.tile(look, if (look == Look.BOULDER) 46 else 26 + i % 3 * 3, true); val (x, y, r) = Floor.place(i * 2 + 1)
             Pic(a.px, modifier = Modifier.offset(maxWidth * x - a.px.w.dp, (wall * 2 + 20).dp + (maxHeight - (wall * 2 + 60).dp) * y - a.px.h.dp).graphicsLayer { rotationZ = r }) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xD93A2850), .3f to Color(0x553A2850), .55f to Color(0x773A2850), 1f to Color(0xF23A2850))))
-        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).heightIn(min = maxHeight - 60.dp).padding(14.dp, 8.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) { Spacer(Modifier.width(50.dp)); Pic(Art.logo, "File by File", 1.75.dp, Modifier.semantics { heading() }); Btn("", "help", say = "How it works") { nav.go(Route.HOW) } }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) { val logo = ((maxWidth - 136.dp) / Art.logo.w).coerceIn(1.dp, 1.6.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(14.dp, 8.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) { Spacer(Modifier.width(50.dp)); Pic(Art.logo, "File by File", logo, Modifier.semantics { heading() }); Btn("", "help", say = "How it works") { nav.go(Route.HOW) } }
             Column(Modifier.widthIn(max = 460.dp), Arrangement.spacedBy(9.dp), Alignment.CenterHorizontally) {
                 val pct = Fmt.pct(m.totals.used, m.totals.total); val n = if (m.totals.total > 0) (m.totals.used * 100 / m.totals.total).toInt() else 0
                 Card { Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(contentAlignment = Alignment.Center) { val ring = remember(n) { Art.ring(n) }; Pic(ring, "Storage $pct used", 1.75.dp); T(pct, 26) }
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) { T("Your phone is $pct full", 21); T("${Fmt.size(m.totals.used)} used, ${Fmt.size(m.totals.free)} free, of ${Fmt.size(m.totals.total)}", 16, 0xFF5B4660)
+                    Box(contentAlignment = Alignment.Center) { val ring = remember(n) { Art.ring(n) }; Pic(ring, "Storage $pct used", 1.5.dp); T(pct, 23) }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) { T("Your phone is $pct full", 19); T("${Fmt.size(m.totals.used)} used, ${Fmt.size(m.totals.free)} free, of ${Fmt.size(m.totals.total)}", 16, 0xFF5B4660)
                         val top = o?.buckets?.firstOrNull { it.size > 0 }; if (top != null) T("${top.title}: ${Fmt.size(top.size)}", 16, 0xFFA02A42) } }
                     ScanStrip()
                 }
@@ -75,10 +76,10 @@ import com.kralnugames.filebyfile.data.*
                     Btn(if (b != null) "Carry on Big Mess · ${b.progress(lib)}%" else "Big Mess", "bucket", Modifier.fillMaxWidth(), on = ok, size = 21) { if (b != null) { m.resume(Mode.BIG); nav.go(Route.FLOOR) } else bigSheet = true }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { val t = Modifier.weight(1f)
-                    Btn("Space", "chart", t, column = true, size = 16) { nav.go(Route.SPACE) }; Btn("Buckets", "bucket", t, column = true, size = 16) { nav.go(Route.BUCKETS) }; Btn("Settings", "gear", t, column = true, size = 16) { nav.go(Route.SETTINGS) }; Btn("More", "more", t, column = true, size = 16) { nav.go(Route.MORE) } }
+                    Btn("Space", "chart", t, column = true, size = 14) { nav.go(Route.SPACE) }; Btn("Buckets", "bucket", t, column = true, size = 14) { nav.go(Route.BUCKETS) }; Btn("Settings", "gear", t, column = true, size = 14) { nav.go(Route.SETTINGS) }; Btn("More", "more", t, column = true, size = 14) { nav.go(Route.MORE) } }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { val h = m.history.firstOrNull { it.kept + it.binned + it.later > 0 }; T(if (h == null) "" else "Last time: ${h.kept} kept, ${h.binned} binned, ${h.later} later", 14, CREAM, modifier = Modifier.weight(1f)); T("v${BuildConfig.VERSION_NAME}", 14, CREAM) }
             }
-        }
+        } }
     }
     if (bigSheet) { var recent by remember { mutableStateOf(false) }; val n = remember(lib, recent) { lib.files.count { lib.isSortable(it, recent) } }
         Sheet("Big Mess", { bigSheet = false }) { T("The whole floor: ${Fmt.count(n)}, in waves. Duplicates first, then screenshots, old downloads, big videos, and everything else. Stop whenever you like; it remembers.", 18)
@@ -186,7 +187,7 @@ import com.kralnugames.filebyfile.data.*
 @Composable private fun SettingsScreen() {
     val m = LocalModel.current; val nav = LocalNav.current; val s = m.settings; var sure by remember { mutableStateOf("") }
     Page("Settings") {
-        Card { Choice("A file is old after", "Old files get dusty and turn up in the old buckets.", listOf(91 to "3 mo", 182 to "6 mo", 365 to "1 year", 730 to "2 years"), s.oldDays) { m.set(s.copy(oldDays = it)) }
+        Card { Choice("A file is old after", "Old files get dusty and turn up in the old buckets.", listOf(91 to "3 mo", 182 to "6 mo", 365 to "1 yr", 730 to "2 yrs"), s.oldDays) { m.set(s.copy(oldDays = it)) }
             Choice("Leave new files alone for", "Never suggested for the bin until they're older than this.", listOf(7 to "7 days", 30 to "30 days", 90 to "90 days"), s.recentDays) { m.set(s.copy(recentDays = it)) } }
         Card { Toggle("Sound", null, s.sound) { m.set(s.copy(sound = it)) }; Toggle("Vibration", null, s.vibrate) { m.set(s.copy(vibrate = it)) }; Toggle("Reduced motion", "No flying tiles or bouncing lids.", s.calm) { m.set(s.copy(calm = it)) }
             Choice("Tile size", null, listOf(0 to "Small", 1 to "Medium", 2 to "Large"), s.tileSize) { m.set(s.copy(tileSize = it)) } }
@@ -212,7 +213,7 @@ import com.kralnugames.filebyfile.data.*
     step(Art.tile(Look.BOULDER, 48, false).px, "Bigger is bigger", "Huge videos are boulders. Dust means you haven't touched it for months.")
     Card { T("Quick Tidy", 20); T("About fifty files, five minutes, one cup of tea.", 16); T("Big Mess", 20); T("Everything, in waves. Stop any time and it's exactly as you left it.", 16) }
     Card { T("What happens to binned files", 20); T("Photos, videos and audio go to Android's trash. They stay there for about 30 days, still taking up space, and you can put them back. The space returns when the trash empties.", 16); T("Files in folders you picked have no trash, so they get their own separate question.", 16) } }
-@Composable private fun News() = Page("What's New") { Card { T("v0.1.0", 22); listOf("The first floor. Scan your phone and see where the space goes.", "Quick Tidy and Big Mess.", "Keep, Bin and Later piles, with undo.", "Finds exact duplicates, lookalikes, old screenshots, big videos and more.", "Everything goes to Android's trash first, after you've checked it.").forEach { T("• $it", 17) } } }
+@Composable private fun News() = Page("What's New") { Card { T("v0.1.0", 22); listOf("The first floor. Scan your phone and see where the space goes.", "Quick Tidy and Big Mess.", "Keep, Bin and Later piles, with undo.", "Finds exact duplicates, lookalikes, old screenshots, big videos and more.", "Nothing goes until you've checked it. Photos, videos and audio go to Android's trash, not straight out the door.").forEach { T("• $it", 17) } } }
 @Composable private fun Credits() = Page("Credits") { Image(androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.kralnu_logo), "Kralnu Games", Modifier.size(150.dp).align(Alignment.CenterHorizontally), filterQuality = FilterQuality.None)
     T("Ideas, design and testing by Kris. Built with Claude, an AI by Anthropic. Produced with Muse, an AI by Meta.", 19); Card { T("Kralnu Games", 21); T("kralnugames.com\nhello@kralnugames.com", 17) }
     T("All pixel art, sounds and the Brick Pixel font are home-made.", 16); Card { T("Made with", 19); T("Jetpack Compose, AndroidX and Android Open Source Project libraries, © Google and contributors.\nKotlin and Kotlin Coroutines, © JetBrains and contributors.\nAll under the Apache License 2.0:\napache.org/licenses/LICENSE-2.0", 16) } }

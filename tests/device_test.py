@@ -5,7 +5,7 @@ Only ever use this on an emulator: it needs root and fills the storage with test
 import sys, os, re, json, time, subprocess, pathlib
 import xml.etree.ElementTree as ET
 HERE=pathlib.Path(__file__).parent; APK,SHOTS=sys.argv[1],pathlib.Path(sys.argv[2]); SHOTS.mkdir(parents=True,exist_ok=True); WORK=SHOTS.parent/'fbf-test-files'
-PKG='com.kralnugames.filebyfile.test'; ADB=os.environ.get('ADB','adb'); fails=0; t0=time.time(); N=[0]
+PKG=os.environ.get('FBF_PACKAGE','com.kralnugames.filebyfile.test'); ADB=os.environ.get('ADB','adb'); fails=0; t0=time.time(); N=[0]
 def adb(*a,t=170,raw=False): r=subprocess.run([ADB,*a],capture_output=True,timeout=t); return r.stdout if raw else r.stdout.decode(errors='replace')
 def sh(c,t=120): return adb('shell',c,t=t)
 def ok(c,m):
@@ -31,6 +31,7 @@ def wait(rx,secs=60,gone=False):
         time.sleep(.5)
 def tap(rx,secs=20):
     m=wait(rx,secs)
+    if m and m[1][3]-m[1][1]<8: print(f'     "{m[0]}" is off the screen, so scrolling to it'); m=scroll_to(rx)
     if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); where(); raise SystemExit(1)
     LAST[:]=[m[0],m[1]]; xy(mid(m[1])); return m[0]
 LAST=[]
@@ -147,7 +148,7 @@ def quick():
     a=pick([x for x in t if not x[0].startswith('Stack')]); xy(mid(a[1])); ok(bool(wait('^Look$',10)),'tap lifts '+a[0][:40]); shot('floor-picked'); xy(pile('Keep')); time.sleep(1.5); ok(len(tiles())==len(t)-1 and decided()=='1','tap, tap: kept')
     t=tiles(); a=pick([x for x in t if not x[0].startswith('Stack')]); p,q=mid(a[1]),pile('Bin'); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 900'); time.sleep(1.5); ok(len(tiles())==len(t)-1 and decided()=='2','dragged to the bin'); ok('1 ·' in wait('^Bin pile,')[0],'bin counter: '+wait('^Bin pile,')[0]); shot('floor-binned')
     xy(mid(wait('^Undo$')[1])); time.sleep(1.5); ok(len(tiles())==len(t) and decided()=='1','undo brings it back')
-    w,h=size(); b=wait('^Floor tidy')[1]; y=int(h*.47); before=int(decided()); sh(f'input swipe 4 {int(h*.36)} {w-6} {y} 900'); time.sleep(1.2); m=wait('picked up|^Look$',8); shot('floor-patch'); ok(bool(m),'patch: '+(m[0] if m else 'nothing')); 
+    w,h=size(); b=wait('^Floor tidy')[1]; y=int(h*.47); before=int(decided()); sh(f'input swipe 110 {int(h*.21)} {w-110} {y} 900'); time.sleep(1.2); m=wait('picked up|^Look$',8); shot('floor-patch'); ok(bool(m),'patch: '+(m[0] if m else 'nothing')); 
     if m: xy(pile('Later')); time.sleep(2); ok(int(decided())>before,f'patch to Later: {int(decided())-before} files')
 def resume():
     a=sorted(t for t,_ in tiles()); m=meter(); sh('input keyevent 3'); time.sleep(1.5); stop(); app(); r=wait('Carry on Quick Tidy'); ok(bool(r),'after being shut down, home offers: '+(r[0] if r else '')); tap('Carry on Quick Tidy'); time.sleep(3)
@@ -164,7 +165,7 @@ def big():
     # clear the wave with patches until the next one is announced
     w,h=size()
     for i in range(14):
-        sh(f'input swipe 4 {int(h*.30)} {w-6} {int(h*.80)} 700'); time.sleep(.8)
+        sh(f'input swipe 110 {int(h*.21)} {w-90} {int(h*.80)} 700'); time.sleep(.8)
         if wait('picked up|^Look$',4): xy(pile('Keep')); time.sleep(1.6)
         if wait('^Keep going$',2): break
     n=wait('^Now: '); ok(bool(n),'next wave: '+(n[0] if n else '?')); shot('next-wave'); tap('^Keep going$'); time.sleep(2); shot('second-wave'); tap('^Menu$'); tap('^Finish'); time.sleep(2); scroll(); tap('^Home$')

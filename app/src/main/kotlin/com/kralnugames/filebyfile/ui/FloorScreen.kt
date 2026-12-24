@@ -47,20 +47,21 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
     BoxWithConstraints(Modifier.fillMaxSize().background(c(0xFF3A2850))) {
         val W = constraints.maxWidth.toFloat(); val H = constraints.maxHeight.toFloat(); val px = max(1, (2 * density.density).roundToInt())
         val top = with(density) { WindowInsets.safeDrawing.getTop(density) + 116.dp.toPx() }; val bottom = WindowInsets.safeDrawing.getBottom(density).toFloat()
-        val pileH = with(density) { 126.dp.toPx() }; val pileTop = H - bottom - pileH
-        val aw = ceil(W / px).toInt(); val ah = ceil(H / px).toInt(); val wallY = ((top + with(density) { 62.dp.toPx() }) / px).toInt(); val rugEnd = (pileTop / px).toInt() + 1
+        val pileDp = 126.dp + 44.dp * (density.fontScale - 1).coerceIn(0f, 1f); val pileH = with(density) { pileDp.toPx() }; val pileTop = H - bottom - pileH
+        val aw = ceil(W / px).toInt(); val ah = ceil(H / px).toInt(); val wallY = ((top + with(density) { (if (H.toDp() < 600.dp) 6.dp else 62.dp).toPx() }) / px).toInt(); val rugEnd = (pileTop / px).toInt() + 1
         val step = progress / 10
         val room = remember(aw, ah, wallY, rugEnd, step) { Art.room(aw, ah, (top / px).toInt() - 14, wallY, rugEnd, step) }
-        Image(room.image, null, Modifier.size(with(density) { (aw * px).toDp() }, with(density) { (ah * px).toDp() }).wrapContentSize(Alignment.TopStart, true), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+        Image(room.image, null, Modifier.wrapContentSize(Alignment.TopStart, true).size(with(density) { (aw * px).toDp() }, with(density) { (ah * px).toDp() }), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
 
         val rug = Rect(W * .015f, wallY * px + 12f * px, W * .985f, pileTop - 6 * px)
-        val grow = listOf(.9f, 1f, 1.14f)[m.settings.tileSize]
+        // Fifty tiles on a small rug need to be smaller tiles.
+        val room4 = sqrt(rug.width * max(1f, rug.height) / (density.density * density.density) / (400f * 540f)).coerceIn(.7f, 1.2f); val grow = listOf(.9f, 1f, 1.14f)[m.settings.tileSize] * room4
         val lays = remember(tick, W, H, grow) {
             s.onFloor(lib).mapNotNull { t ->
                 val fs = t.ids.mapNotNull { lib.byId[it] }; val f = (t.keeper?.let { lib.byId[it] } ?: fs.firstOrNull()) ?: return@mapNotNull null
                 val n = (Floor.tileDp(fs.maxOf { it.size }) * grow * density.density / px).roundToInt(); val old = lib.isOld(f); val a = Art.tile(f.look(), n, false, f.ext())
                 val (x, y, r) = Floor.place(t.slot); val w = a.px.w * px.toFloat(); val h = a.px.h * px.toFloat()
-                Lay(t, f, fs, a, Offset((rug.left + x * rug.width).coerceIn(w / 2 + 4, W - w / 2 - 4), (rug.top + y * rug.height).coerceIn(rug.top + h / 2 - 8 * px, rug.bottom - h / 2 + 4 * px)), w, h, r * .7f, old, lib.decisions[f.id]?.deferred ?: 0)
+                Lay(t, f, fs, a, Offset(within(rug.left + x * rug.width, w / 2 + 4, W - w / 2 - (if (t.isStack) 12 * density.density else 4f)), within(rug.top + y * rug.height, rug.top + h / 2 - 8 * px, rug.bottom - h / 2 + 4 * px)), w, h, r * .7f, old, lib.decisions[f.id]?.deferred ?: 0)
             }.sortedByDescending { it.w * it.h } // big ones underneath, so a small file is never buried by a boulder
         }
         picked = picked.filterTo(HashSet()) { id -> lays.any { it.tile.seq == id } }.let { if (it.size == picked.size) picked else it }
@@ -112,7 +113,7 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
 
         // ---- piles ----
         val counts = remember(tick) { val d = lib.decisions.values.filter { it.session == s.id }; Pile.entries.associateWith { p -> d.count { it.pile == p } } }
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = with(density) { bottom.toDp() }).height(126.dp).zIndex(4f)) {
+        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = with(density) { bottom.toDp() }).height(pileDp).zIndex(4f)) {
             Pile.entries.forEach { p ->
                 val line = when (p) { Pile.KEEP -> Fmt.count(counts.getValue(p)); Pile.BIN -> if (review.first == 0) "Empty" else "${review.first} · ${Fmt.size(review.second)}"; Pile.LATER -> Fmt.count(counts.getValue(p)) }
                 PileView(p, line, picked.isNotEmpty(), over == p, bumps[p] ?: 0, counts.getValue(p) > 0, Modifier.weight(1f)) { if (picked.isNotEmpty()) send(picked, p) else if (p == Pile.BIN && review.first > 0) nav.go(Route.BIN) else m.message = "Tap a file first, then a pile. Or drag it over." }
@@ -156,6 +157,8 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
     }
 }
 private const val MAX_FLYERS = 12
+/** Like coerceIn, but settles for the middle when the tile is bigger than the space (split screen). */
+private fun within(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 else v.coerceIn(lo, hi)
 
 @Composable private fun TileView(l: Lay, on: Boolean, lift: Float, modifier: Modifier) {
     val m = LocalModel.current; val d = LocalDensity.current; val a = l.art; val img by produceState(m.thumbs.cached(l.file), l.file.stamp) { if (value == null) value = m.thumbs.get(l.file) }
