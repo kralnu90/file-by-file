@@ -20,14 +20,16 @@ import org.robolectric.annotation.Config
 /** Stands in for Android's media service, and can be told to fall over. */
 class ShakyMedia : ContentProvider() {
     enum class Mood { FINE, THROWS, SILENT }
-    companion object { @Volatile var mood = Mood.FINE; @Volatile var failuresLeft = 0; val files = HashMap<Long, FileItem>(); val trashed = HashSet<Long>(); @Volatile var stuck = false; @Volatile var after: () -> Unit = {} }
+    companion object { @Volatile var mood = Mood.FINE; @Volatile var failuresLeft = 0; val files = HashMap<Long, FileItem>(); val trashed = HashSet<Long>(); @Volatile var stuck = false; @Volatile var after: () -> Unit = {}; @Volatile var slow: java.util.concurrent.CountDownLatch? = null; @Volatile var waiting = false }
     override fun onCreate() = true
     override fun query(u: Uri, cols: Array<out String>?, args: Bundle?, c: android.os.CancellationSignal?): Cursor? {
         if (failuresLeft > 0) { failuresLeft--; throw IllegalStateException("fell over") }
         if (mood == Mood.THROWS) throw IllegalStateException("disk I/O error"); if (mood == Mood.SILENT) return null
         val where = args!!.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)!!; val only = args.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) == MediaStore.MATCH_ONLY
         val ids = if (where.startsWith("relative_path")) files.filter { it.value.folder + "/" == where.substringAfter("'").substringBeforeLast("'").replace("''", "'") }.keys.toList() else if (where.startsWith("_id IN")) where.substringAfter('(').substringBefore(')').split(',').map { it.toLong() } else files.keys.toList()
-        return MatrixCursor(cols!!).apply { ids.filter { (it in trashed) == only }.mapNotNull { files[it] }.forEach { f -> addRow(arrayOf<Any?>(ContentUris.parseId(Uri.parse(f.id)), if (f.source == Source.FILE) 0 else 1, f.name, f.folder + "/", f.size, f.modified / 1000, f.added / 1000, f.taken, f.mime, 0, 0, 0, if (only) 4_000_000_000L else null)) } }
+        val answer = MatrixCursor(cols!!).apply { ids.filter { (it in trashed) == only }.mapNotNull { files[it] }.forEach { f -> addRow(arrayOf<Any?>(ContentUris.parseId(Uri.parse(f.id)), if (f.source == Source.FILE) 0 else 1, f.name, f.folder + "/", f.size, f.modified / 1000, f.added / 1000, f.taken, f.mime, 0, 0, 0, if (only) 4_000_000_000L else null)) } }
+        if (only) slow?.let { slow = null; waiting = true; it.await() } // the answer is already out of date by the time it arrives
+        return answer
     }
     override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
     override fun call(method: String, arg: String?, extras: Bundle?) = Bundle().apply { if (method.startsWith("create_")) putParcelable("result", PendingIntent.getActivity(context, 0, Intent("x"), PendingIntent.FLAG_IMMUTABLE)) else { putString("version", "1"); putString("android:query-arg-version", "1"); putLong("generation", 1) } }
@@ -50,7 +52,7 @@ class NoAnswerTest {
     private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 15_000; while (!ok()) { check(System.currentTimeMillis() < end) { "never happened: $what; message=${m.message}" }; Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10)); Thread.sleep(5) } }
     @org.junit.After fun off() { Scanner.everything = { false } }
     @Before fun start() {
-        ShakyMedia.stuck = false; ShakyMedia.after = {}; Scanner.everything = { false }
+        ShakyMedia.stuck = false; ShakyMedia.after = {}; ShakyMedia.slow = null; ShakyMedia.waiting = false; Scanner.everything = { false }
         ShakyMedia.mood = ShakyMedia.Mood.FINE; ShakyMedia.failuresLeft = 0; ShakyMedia.trashed.clear(); ShakyMedia.files.clear(); list.forEachIndexed { i, f -> ShakyMedia.files[i + 1L] = f }
         Robolectric.setupContentProvider(ShakyMedia::class.java, "media")
         Shadows.shadowOf(app).grantPermissions("android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO")
@@ -103,4 +105,8 @@ class NoAnswerTest {
     @Test fun `renumbering in the middle of a move is still counted right`() { binZip(); ShakyMedia.after = { renumber() }; m.moveBin(m.overview!!.review, Way.UNASKED, true); until("report") { m.report != null }; assertEquals(1, m.report!!.moved.size); until("listed") { m.trash.size == 1 } }
     @Test fun `one failed look doesn't forget a trashed file`() { trashAll(); val f = HashMap(ShakyMedia.files); ShakyMedia.files.clear(); m.refreshTrash(); until("not listed") { m.trash.isEmpty() }; ShakyMedia.files.putAll(f); m.refreshTrash(); until("listed again") { m.trash.size == 3 } }
     @Test fun `one put back somewhere else is dropped from the list`() { trashAll(); ShakyMedia.trashed.remove(1L); m.refreshTrash(); until("two left") { m.trash.size == 2 }; assertEquals(2, m.db.also { it.flush() }.trashedIds().size) }
+
+    @Test fun `a slow old look at the trash can't bring back a restored file`() { trashAll(); val gate = java.util.concurrent.CountDownLatch(1); ShakyMedia.slow = gate; m.refreshTrash(); until("old look is waiting") { ShakyMedia.waiting }
+        val one = m.trash.first().first; m.ask = { ShakyMedia.trashed.remove(ContentUris.parseId(Uri.parse(one.id))); m.answered(true) }; m.restore(listOf(one)); until("put back") { m.message == "1 file put back." }; until("two left") { m.trash.size == 2 }
+        gate.countDown(); repeat(40) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10)); Thread.sleep(5); assertEquals(2, m.trash.size) } }
 }

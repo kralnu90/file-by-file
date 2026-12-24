@@ -59,10 +59,10 @@ def scroll_to(rx,tries=9):
         last=m and m[1]; scroll()
     return m
 def back(): sh('input keyevent 4'); time.sleep(.8)
-def media(): # Google's own images keep the media index under another name
-    p='/data/data/com.google.android.providers.media.module/databases/external.db'; return p if 'external.db' in sh(f'ls {p} 2>/dev/null') else '/data/data/com.android.providers.media.module/databases/external.db'
-def sql(q,db=None): db=db or media(); return sh(f'sqlite3 {db} "{q}"').strip()
-def mine(q): return sql(q,f'/data/data/{PKG}/databases/filebyfile.db')
+def mine(q):
+    """What the app has saved. Read from a copy: opening a database that's in use, even just to look, can pull its latest changes out from under the program using it."""
+    d=f'/data/data/{PKG}/databases/filebyfile.db'; c='/data/local/tmp/look.db'
+    return sh(f'rm -f {c}*; for x in "" -wal; do cp {d}$x {c}$x 2>/dev/null; done; sqlite3 {c} "{q}"').strip()
 def app():
     stop(); sh('am force-stop com.android.documentsui; am force-stop com.google.android.documentsui'); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); 
     if not wait('Your phone is',20) and wait("isn't responding",1): tap('^Wait$'); wait('Your phone is',30)   # some other app on a slow test phone, not ours: ours is checked in health
@@ -98,40 +98,33 @@ def setup(again=2):
     if not (WORK/'expected.json').exists(): subprocess.run([sys.executable,str(HERE/'make_files.py'),str(WORK)],check=True)
     sh('rm -rf /sdcard/DCIM/* /sdcard/Pictures/* /sdcard/Download/* /sdcard/Documents/* /sdcard/Movies/* /sdcard/Music/*')
     behind=lambda: time.time()-int(sh('date +%s').strip() or 0)
-    if API>=36:
-        # Android keeps its record of a file that comes back under the same name, old date and all, so let it notice they've gone first
-        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60)
-        except subprocess.TimeoutExpired: pass
-        sh('settings put global auto_time 0; cmd time_detector set_auto_detection_enabled false')
-        for _ in range(6): # something may still put the clock right, so only go on once it has stayed back
-            sh(f'date @{int(time.time())-300*86400}'); time.sleep(4)
-            if behind()>200*86400: break
-        print(f'     clock is {behind()/86400:.0f} days behind before copying')
+    # Android keeps its record of a file that comes back under the same name, old date and all, so let it notice they've gone first
+    try: sh('content call --uri content://media --method scan_volume --arg external_primary',60)
+    except subprocess.TimeoutExpired: pass
+    sh('settings put global auto_time 0; cmd time_detector set_auto_detection_enabled false')
+    for _ in range(6): # something may still put the clock right, so only go on once it has stayed back
+        sh(f'date @{int(time.time())-300*86400}'); time.sleep(4)
+        if behind()>200*86400: break
+    print(f'     clock is {behind()/86400:.0f} days behind before copying')
     for d in ('DCIM','Pictures','Download','Documents','Movies','Music'): adb('push',str(WORK/d),'/sdcard/')
-    n=0
+    n=pdfs=0
     for _ in range(6): # a freshly started phone may not have its media service up yet
-        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=listed('media_type in (1,2,3) and _size>0') if API>=36 else int(sql("select count(*) from files where media_type in (1,2,3) and _size>0") or 0)
+        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=listed('media_type in (1,2,3) and _size>0'); pdfs=listed("_data like '%/Bills/bill%'")
         except (subprocess.TimeoutExpired,ValueError): pass
-        if n>=80: break
+        if n>=80 and pdfs>=5: break
         if _==2: print('     storage never came up, so restarting Android'); android(False); android(True)
         time.sleep(8)
-    if API>=36: print(f'     clock was {behind()/86400:.0f} days behind after copying, now put right:',sh(f'date @{int(time.time())}').strip())
-    new=lambda: listed(f'media_type in (1,2,3) and _size>0 and date_added>{int(time.time())-40*86400}')
-    if API>=36:
-        k=new()
-        if k and again: print(f'     Android gave {k} files today as their date, so copying them again'); return setup(again-1)
-        ok(k==0,f'every test file looks old enough: {k} do not')
-    ok(n>=80,f'Android has listed the test files: {n}'); backdate()
+    print(f'     clock was {behind()/86400:.0f} days behind after copying, now put right:',sh(f'date @{int(time.time())}').strip())
+    new=lambda: sum(listed(f"{w} and date_added>{int(time.time())-40*86400}") for w in ('media_type in (1,2,3) and _size>0',"_data like '%/Bills/bill%'"))
+    k=new()
+    if k and again: print(f'     Android gave {k} files today as their date, so copying them again'); return setup(again-1)
+    ok(k==0,f'every test file looks old enough: {k} do not')
+    ok(n>=80 and pdfs>=5,f'Android has listed the test files: {n}, and {pdfs} PDFs'); favourites()
     ok('Success' in adb('install','-r',APK),f'installs on API {API}')
 def listed(where): return sh(f'content query --uri content://media/external/file --projection _id --where "{where}" 2>&1',60).count('Row:')
-def backdate():
-    """Files copied in just now all count as added today. Give them the dates they pretend to have, and mark the favourites."""
-    if API>=36: # editing its database kills Android 16's media service, so the clock was turned back instead and favourites are set through Android
-        print(sh("for n in 1 2 3 4 5 6; do content update --uri content://media/external/images/media --bind is_favorite:i:1 --where \"_display_name like 'IMG_fav%'\" 2>&1 && break; sleep 3; done").strip()[:300]); ok(listed("is_favorite=1")==3,f"three gallery favourites set: {listed('is_favorite=1')}"); return
-    names=sql("select name from sqlite_master where type='trigger' and tbl_name='files'").split(); trig=sql("select replace(sql,char(10),' ')||';' from sqlite_master where type='trigger' and tbl_name='files'")
-    f=SHOTS/'fix.sql'; f.write_text('begin;'+''.join(f'drop trigger {n};' for n in names)+"update files set date_added=date_modified;update files set is_favorite=1 where _display_name like 'IMG_fav%';"+trig+'commit;'); adb('push',str(f),'/data/local/tmp/fix.sql'); f.unlink()
-    print(sh(f'sqlite3 {media()} < /data/local/tmp/fix.sql 2>&1').strip())
-    ok(sql("select count(*) from files where is_favorite=1")=='3','three gallery favourites set')
+def favourites():
+    """Set through Android. Nothing here edits Android's own database: that leaves its media service working from different data than what's on the disk."""
+    print(sh("for n in 1 2 3 4 5 6; do content update --uri content://media/external/images/media --bind is_favorite:i:1 --where \"_display_name like 'IMG_fav%'\" 2>&1 && break; sleep 3; done").strip()[:300]); n=listed('is_favorite=1'); ok(n==3,f'three gallery favourites set: {n}')
 
 def deny():
     app(); shot('first-open'); ok(wait("Let's see what's on the floor") is not None,'opens with no permissions and asks for nothing up front')
@@ -185,7 +178,7 @@ def duplicates():
     e=exp(); app(); tap('^Buckets$'); 
     if not wait('^Exact duplicates$',4): scroll_to('^Exact duplicates$')
     tap('^Exact duplicates$'); time.sleep(2); x=texts(); ok('Keeping the camera original.' in x,'explains the copy it keeps'); shot('duplicates-bucket')
-    if API>=36: print('     files with a recent date now:',listed(f'media_type in (1,2,3) and date_added>{int(time.time())-40*86400}'))
+    print('     files with a recent date now:',listed(f'media_type in (1,2,3) and date_added>{int(time.time())-40*86400}'))
     tap('^Bin$'); shot('duplicates-confirm'); tap('^Yes, bin 8$'); time.sleep(1); ok(not trashed(),'binning moves nothing by itself'); back(); back()
     tap('^Bin pile waiting'); time.sleep(1.5); shot('bin-review'); ok(bool(wait('8 files')),'review lists 8 files'); tap('^Move 8 files to trash$'); wait("(?i)^(deny|don.t allow|cancel)$",40); shot('android-confirms'); tap("(?i)^(deny|don.t allow|cancel)$")
     ok(bool(wait('You said no',40)) and not trashed(),'said no to Android: nothing moved'); shot('said-no'); tap('still waiting'); tap('^Move 8 files to trash$'); tap('(?i)^(allow|move to trash)$',40)
@@ -197,7 +190,7 @@ def restore():
         m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
         if not m: return
         xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash')
-        if n!=left: print('     on disk:',trashed(),'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x])
+        if n!=left: print('     ticked:',m[0][0],'| on disk:',trashed(),'| app remembers:',mine('select name from trashed').split('\n'),'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x])
         time.sleep(5.5) # until the message has gone, so the next one can't be mistaken for it
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
@@ -261,7 +254,7 @@ def crowd():
         for i in range(n):
             d=base+bytes([i%251,i//251])*(1+(i//2)%900 if i<1200 else i); f=tarfile.TarInfo(f'Crowd/C{i:05}.jpg'); f.size=len(d); f.mtime=time.time()-86400*(40+i%900); t.addfile(f,io.BytesIO(d))
     adb('push',str(tar),'/data/local/tmp/crowd.tar'); tar.unlink(); sh('cd /sdcard/DCIM && tar xf /data/local/tmp/crowd.tar; rm /data/local/tmp/crowd.tar; content call --uri content://media --method scan_volume --arg external_primary'); 
-    sql_fix=(lambda: None); names=sql("select count(*) from files where _data like '%/Crowd/C%'"); app(); t=time.time(); wait('Checking for|Looking (around|for)',8); shot('crowd-scanning')
+    names=listed("_data like '%/Crowd/C%'"); app(); t=time.time(); wait('Checking for|Looking (around|for)',8); shot('crowd-scanning')
     got=0
     while time.time()-t<150 and got<6000: got=int(mine("select count(*) from file where folder='DCIM/Crowd'") or 0); time.sleep(.3)
     ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); looked=lambda: int(mine('select count(*) from analysis where looked=1') or 0); left=looked(); a=time.time()
@@ -311,17 +304,14 @@ def unseen():
     a=read(); shot('unseen-before'); ok(len(a)==5,f'shows what the unseen part is made of: {a}'); whole=a.pop('Not visible to File by File',0); ok(abs(sum(a.values())-whole)<whole*.02+1,f'the parts add up: {sum(a.values()):.0f} of {whole:.0f} MB')
     sh('mkdir -p /sdcard/Download; dd if=/dev/urandom of=/sdcard/Download/plans.zip bs=1048576 count=400; sync',170); time.sleep(4); b=read(); shot('unseen-after'); d=b.get(names[2],0)-a.get(names[2],0)
     ok(380<d<460,f'a 419 MB zip it cannot see shows up as {d:.0f} MB more'); ok(mine("select count(*) from file where name='plans.zip'")=='0','without claiming to have seen the file itself'); sh('rm /sdcard/Download/plans.zip')
-def shell_bills(): return ['(not looked at on Android 16)'] if API>=36 else sql("select _id||' '||_display_name||' added '||((strftime('%s','now')-date_added)/86400)||' days ago, trashed '||is_trashed||' '||replace(_data,'/storage/emulated/0/','') from files where _data like '%bill_%'").split('\n')
 def everything():
     """All-files access, switched on by hand in Android's settings: a PDF can be binned, really goes to Android's trash, and comes back."""
     sh('mkdir -p /sdcard/Android/media/com.example.chat/Backups /sdcard/Download/.hidden'); put=lambda p,n: sh(f'dd if=/dev/urandom of="{p}" bs=1024 count={n}')
     put('/sdcard/Download/plans.zip',900); put('/sdcard/Android/media/com.example.chat/Backups/chat.db.crypt14',300); put('/sdcard/Android/media/com.example.chat/notes.pdf',200); put('/sdcard/Download/.hidden/secret.pdf',100)
     sh('sync; content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(3)
-    if API<36: # setup waits for the pictures to be listed, and the PDFs can turn up after it has set the dates
-        q="select _display_name||' added '||((strftime('%s','now')-date_added)/86400)||' days ago, changed '||((strftime('%s','now')-date_modified)/86400) from files where _data like '%/Bills/bill%'"; print('     dates before:',sql(q).split('\n')); backdate(); print('     dates after:',sql(q).split('\n'))
     app(); ok(mine('select count(*) from file where source=2')=='0','sees none of them while the switch is off')
     tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); time.sleep(1); shot('all-files-off'); scroll_to('^All files$'); tap('^Open that setting$'); time.sleep(2); shot('android-all-files'); tap('(?i)^(allow access to manage all files|allow management of all files)$'); time.sleep(1.5); shot('android-all-files-on'); back(); time.sleep(3)
-    app(); wait('Checking for|Looking (around|for)',60,gone=True); rows=mine('select name from file where source=2 order by name').split(); print('     now sees:',rows); print('     as the app has them:',mine("select id||' '||name||' added '||((strftime('%s','now')*1000-added)/86400000)||' changed '||((strftime('%s','now')*1000-modified)/86400000) from file where source=2").split('\n')); print('     as Android has them:',shell_bills())
+    app(); wait('Checking for|Looking (around|for)',60,gone=True); rows=mine('select name from file where source=2 order by name').split(); print('     now sees:',rows); print('     as the app has them:',mine("select id||' '||name||' added '||((strftime('%s','now')*1000-added)/86400000)||' changed '||((strftime('%s','now')*1000-modified)/86400000) from file where source=2").split('\n'))
     ok('plans.zip' in rows and all(f'bill_{i}.pdf' in rows for i in range(3)),'sees the zip and the PDFs'); ok(not [r for r in rows if r in ('chat.db.crypt14','notes.pdf','secret.pdf')],'leaves the chat backup, the app folder and the hidden file alone')
     ok(mine("select count(*) from file where folder='Documents/Bills'")==str(len(sh('ls /sdcard/Documents/Bills').split())),'nothing in Bills counted twice')
     before=trashed(); tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_2.pdf$'); ok(bool(m),'the PDF is under old documents'+('' if m else f': {texts()}'))
@@ -330,7 +320,7 @@ def everything():
     there=lambda: 'bill_2.pdf' in sh('ls /sdcard/Documents/Bills').split(); tap('^Bin pile waiting'); time.sleep(1); shot('bin-other-files'); ok(not [t for t in texts() if 'for good' in t],'nothing about deleting for good'); tap('^Move 1 other file to trash'); time.sleep(1); shot('other-files-question')
     tap('^Move 1 to trash$'); time.sleep(1.5); ok(there() and trashed()==before,'the button does nothing until the box is ticked'); size0=sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]; tap("^I've checked them"); tap('^Move 1 to trash$'); ok(bool(wait('1 file moved to trash',30)),'app reports 1 moved'); shot('other-file-moved')
     ok(not there() and trashed()==sorted(before+['bill_2.pdf']),f"it is in Android's own trash on the disk, not deleted: {trashed()}")
-    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); print('     as Android has them:',shell_bills(),'the app remembers:',mine('select id,name,folder from trashed').split('\n')); tap('^bill_2.pdf$'); tap('^Put 1 back$'); ok(bool(wait('1 file put back',20)),'app reports it put back'); ok(there() and trashed()==before and sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]==size0,'it is back where it was, unchanged')
+    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); print('     the app remembers:',mine('select id,name,folder from trashed').split('\n')); tap('^bill_2.pdf$'); tap('^Put 1 back$'); ok(bool(wait('1 file put back',20)),'app reports it put back'); ok(there() and trashed()==before and sh('md5sum /sdcard/Documents/Bills/bill_2.pdf').split()[0]==size0,'it is back where it was, unchanged')
     sh('rm -rf /sdcard/Android/media/com.example.chat /sdcard/Download/.hidden /sdcard/Download/plans.zip')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')

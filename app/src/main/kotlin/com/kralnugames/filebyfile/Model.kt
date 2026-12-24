@@ -244,11 +244,12 @@ class Model(private val app: Application) {
             } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null; if (wasScanning || stale || report?.failed?.any { it.why == UNSURE } == true) startScan() }
         }
     }
+    private var trashLook: Job? = null
     /**
      * What File by File trashed that's still in the trash. Not finding one isn't proof it has gone: Android may have given it a new address,
      * or be busy. So a note is only dropped once the file is seen back in place, or is too old for Android to still have it.
      */
-    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) {
+    fun refreshTrash() { trashLook?.cancel(); trashLook = scope.launch { try { trash = withContext(Dispatchers.IO) {
         db.flush(); val notes = db.trashed(); val t = HashMap(scanner.inTrash(notes.map { it.id })); val lost = notes.filter { it.id !in t && scanner.canAsk(it.id) }
         if (lost.isNotEmpty()) { val moved = scanner.byPlace(lost, true); lost.forEach { n -> moved[n.id]?.let { t[n.id] = it; db.retrash(n, it.first) } }
             val back = scanner.fresh(lost.filter { it.id !in moved }.map { FileItem(it.id, if (it.id.startsWith(Scanner.FILES)) Source.FILE else Source.MEDIA, FileType.OTHER, "", "", it.size, 0) }).keys
@@ -257,12 +258,14 @@ class Model(private val app: Application) {
     fun restore(files: List<FileItem>) {
         if (files.isEmpty() || busy != null) return
         trashJob = scope.launch { busy = "Waiting for Android…"; try {
+            trashLook?.cancel() // a look begun before this would list files that have since been put back
             var back = 0; var lost = 0
+            fun done(b: List<FileItem>) { back += b.size; val ids = b.mapTo(HashSet()) { it.id }; db.untrash(ids); trash = trash.filter { it.first.id !in ids } }
             val (unasked, asked) = files.partition { it.source == Source.FILE }
-            if (unasked.isNotEmpty()) { val here = withContext(Dispatchers.IO) { unasked.forEach { mover.restoreUnasked(it) }; scanner.findInPlace(unasked) }; val b = unasked.filter { it.id in here }; back += b.size; lost += unasked.size - b.size; db.untrash(b.map { it.id }) }
+            if (unasked.isNotEmpty()) { val here = withContext(Dispatchers.IO) { unasked.forEach { mover.restoreUnasked(it) }; scanner.findInPlace(unasked) }; val b = unasked.filter { it.id in here }; done(b); lost += unasked.size - b.size }
             for (l in asked.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); 
                 // Only files Android shows back in place count. One that has merely dropped off the trash list might be anywhere.
-                val here = withContext(Dispatchers.IO) { scanner.findInPlace(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
+                val here = withContext(Dispatchers.IO) { scanner.findInPlace(l) }; val b = l.filter { it.id in here }; done(b); if (yes) lost += l.size - b.size; if (!yes) break }
             message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in the trash of your gallery or files app." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
         } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
     }
