@@ -203,7 +203,18 @@ class Model(private val app: Application) {
     fun refreshHistory() { scope.launch { history = withContext(Dispatchers.IO) { db.flush(); db.history() } } }
 
     // ---- the trash ----
-    private suspend fun confirm(s: IntentSender): Boolean { val d = CompletableDeferred<Boolean>(); answer = d; (ask ?: return false)(s); return d.await() }
+    private suspend fun confirm(s: IntentSender): Boolean { val show = ask ?: return false; return reply { show(s) } }
+    private var front = true; private var left = false
+    /** Whether this app is the one on screen, with nothing of Android's over it. */
+    fun inFront(on: Boolean) { front = on; if (!on) left = true }
+    /**
+     * Shows one of Android's questions and waits for the answer. Android can lose the answer, so if its question has come and gone
+     * and nothing arrives, stop waiting. That counts as "perhaps yes": every caller then looks at what really happened.
+     */
+    private suspend fun reply(show: () -> Unit): Boolean {
+        val d = CompletableDeferred<Boolean>(); answer = d; left = false; show(); var quiet = 0
+        while (true) { withTimeoutOrNull(250) { d.await() }?.let { return it }; quiet = if (left && front) quiet + 1 else 0; if (quiet >= 12) { if (answer === d) answer = null; return true } }
+    }
     fun answered(yes: Boolean) { answer?.complete(yes); answer = null }
 
     /** [shown] is what was on the review screen when the button was pressed. */
@@ -281,8 +292,7 @@ class Model(private val app: Application) {
                 val plan = AppGate.approve(ticked, withContext(Dispatchers.IO) { installed.list() }, app.packageName, understood) ?: run { message = "There's nothing to uninstall."; return@launch }
                 val before = withContext(Dispatchers.IO) { scanner.totals() }.free; val gone = ArrayList<AppItem>(); val failed = ArrayList<AppItem>(); var no = false
                 for (a in plan.apps) {
-                    val d = CompletableDeferred<Boolean>(); answer = d; try { (askApp ?: break)(installed.request(plan, a)) } catch (e: android.content.ActivityNotFoundException) { d.complete(false) }
-                    val yes = d.await(); var here = withContext(Dispatchers.IO) { installed.isInstalled(a.pkg) }
+                    val show = askApp ?: break; val yes = try { reply { show(installed.request(plan, a)) } } catch (e: android.content.ActivityNotFoundException) { false }; var here = withContext(Dispatchers.IO) { installed.isInstalled(a.pkg) }
                     var tries = 0; while (here && yes && tries++ < 20) { delay(250); here = withContext(Dispatchers.IO) { installed.isInstalled(a.pkg) } }
                     if (here) { failed += a; no = !yes; break } else gone += a
                 }

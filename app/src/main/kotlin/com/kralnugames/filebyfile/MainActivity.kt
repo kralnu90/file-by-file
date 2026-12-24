@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
         } }
     }
     override fun onStart() { super.onStart(); model.ask = { confirm.launch(IntentSenderRequest.Builder(it).build()) }; model.askApp = { remove.launch(it) }; model.shown() }
+    override fun onResume() { super.onResume(); model.inFront(true) }
+    override fun onPause() { super.onPause(); model.inFront(false) }
     override fun onStop() { super.onStop(); model.hidden() }
 }
 /** Outlives the activity, so turning the phone or changing text size doesn't lose your place. */

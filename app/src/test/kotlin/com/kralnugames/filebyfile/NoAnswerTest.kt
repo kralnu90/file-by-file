@@ -109,4 +109,6 @@ class NoAnswerTest {
     @Test fun `a slow old look at the trash can't bring back a restored file`() { trashAll(); val gate = java.util.concurrent.CountDownLatch(1); ShakyMedia.slow = gate; m.refreshTrash(); until("old look is waiting") { ShakyMedia.waiting }
         val one = m.trash.first().first; m.ask = { ShakyMedia.trashed.remove(ContentUris.parseId(Uri.parse(one.id))); m.answered(true) }; m.restore(listOf(one)); until("put back") { m.message == "1 file put back." }; until("two left") { m.trash.size == 2 }
         gate.countDown(); repeat(40) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10)); Thread.sleep(5); assertEquals(2, m.trash.size) } }
+    @Test fun `if Android loses the answer about the trash, the files themselves are looked at`() { binAll(); m.ask = { m.inFront(false); ShakyMedia.trashed += setOf(1L, 2L); m.inFront(true) }; m.moveBin(m.overview!!.review, Way.ASKED, false); until("report") { m.report != null && m.busy == null }
+        assertEquals(2, m.report!!.moved.size); assertEquals(1, m.report!!.failed.size) }
 }

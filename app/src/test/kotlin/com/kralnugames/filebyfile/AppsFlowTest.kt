@@ -39,4 +39,9 @@ class AppsFlowTest {
     @Test fun `a yes that removed nothing isn't called gone`() { android { true }; go("one"); assertTrue(m.appReport!!.gone.isEmpty()); assertEquals(listOf("one"), m.appReport!!.failed.names()); assertFalse(m.appReport!!.saidNo) }
     @Test fun `system apps and this app can't be asked for`() { android { true }; go("dialler", app.packageName); assertTrue(asked.isEmpty()); assertNull(m.appReport) }
     @Test fun `nothing is asked without the tick`() { android { true }; go("one", ok = false); assertTrue(asked.isEmpty()) }
+    /** Android's question comes and goes, and no answer ever arrives. */
+    private fun lost(then: (String) -> Unit) { m.askApp = { val p = it.data!!.schemeSpecificPart; asked += p; m.inFront(false); then(p); m.inFront(true) } }
+    @Test fun `a lost answer doesn't leave it waiting, and what went is still counted`() { lost { p -> phone.on.removeAll { it.pkg == p } }; go("one", "two"); assertEquals(listOf("one", "two"), m.appReport!!.gone.names()) }
+    @Test fun `a lost answer isn't taken as gone or as a no`() { lost {}; go("one", "two"); val r = m.appReport!!; assertEquals(listOf("one"), asked); assertTrue(r.gone.isEmpty() && !r.saidNo); assertEquals(listOf("two"), r.untouched.names()) }
+    @Test fun `it keeps waiting while Android's question is up`() { m.askApp = { asked += "one"; m.inFront(false) }; m.uninstall(phone.on.filter { it.pkg == "one" }, true); until("asked") { asked.isNotEmpty() }; repeat(200) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100)) }; assertNotNull(m.busy); m.answered(false); until("finished") { m.busy == null }; assertTrue(m.appReport!!.saidNo) }
 }

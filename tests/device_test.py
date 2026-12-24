@@ -286,7 +286,9 @@ def apps():
     choose(); tap('(?i)^cancel$'); ok(bool(wait('^Nothing uninstalled$')),'said no to Android: told nothing went'); shot('apps-said-no'); ok(have()==start,'and nothing did'); tap('^OK$')
     choose()
     for i in range(2): tap('(?i)^(ok|uninstall)$',30); time.sleep(3)
-    ok(bool(wait('^2 apps uninstalled$',30)),'reports two uninstalled'); shot('apps-done'); ok(start-have()=={'package:com.example.sparegame','package:com.example.oldtorch'},f'Android agrees, and nothing else changed: {start-have()}'); tap('^OK$')
+    m=wait('^2 apps uninstalled$',30); ok(bool(m),'reports two uninstalled')
+    if not m: print('     android said:\n'+'\n'.join(l[:220] for l in adb('logcat','-d').splitlines() if re.search(r'ninstall|ActivityTaskManager: (START|Displayed)|Activity.*(result|timeout)',l))[-5000:])
+    shot('apps-done'); ok(start-have()=={'package:com.example.sparegame','package:com.example.oldtorch'},f'Android agrees, and nothing else changed: {start-have()}'); tap('^OK$')
     sh(f'appops set {PKG} GET_USAGE_STATS allow'); app(); tap('^Apps$'); wait('Keep Me'); time.sleep(1.5); x=' | '.join(texts()); shot('apps-usage-access'); ok('Full sizes and last opened' not in x and 'at least' not in x and 'of used space' in x,'full sizes with usage access: '+x[:200])
     tap('^Info$'); time.sleep(2); ok(bool(wait('Keep Me')) and not wait('^Your apps$',1),"Info opens Android's page for it"); shot('android-app-page'); back()
 def unseen():
