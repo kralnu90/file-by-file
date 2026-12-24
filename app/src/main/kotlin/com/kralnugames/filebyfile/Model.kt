@@ -184,7 +184,7 @@ class Model(private val app: Application) {
     /** [shown] is what was on the review screen when the button was pressed. */
     fun moveBin(shown: BinReview, permanent: Boolean, understood: Boolean) {
         if (busy != null || trashJob?.isActive == true) return
-        if (scan.stage != Stage.IDLE) stopScan()
+        val wasScanning = scan.stage != Stage.IDLE; if (wasScanning) stopScan()
         trashJob = scope.launch {
             busy = "Checking every file once more…"
             try {
@@ -209,7 +209,7 @@ class Model(private val app: Application) {
                 val gone = moved.mapTo(HashSet()) { it.id }; val files = lib.files.filter { it.id !in gone }; db.saveFiles(files); rebuild(files); refreshHistory(); refreshTrash()
                 report = MoveReport(if (permanent) emptyList() else moved, failed, if (permanent) moved else emptyList(), no, before.free, totals.free)
                 if (moved.isNotEmpty()) sound.play(Fx.DONE)
-            } finally { busy = null }
+            } finally { busy = null; if (wasScanning) startScan() }
         }
     }
     fun refreshTrash() { scope.launch { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t }); ids.mapNotNull { t[it] } } } }

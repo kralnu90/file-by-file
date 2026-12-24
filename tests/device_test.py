@@ -168,13 +168,41 @@ def protect():
     app(); tap('^Buckets$'); scroll_to('^Videos over 500 MB$'); tap('^Videos over 500 MB$'); m=wait('holiday_boulder'); sh(f'input swipe {mid(m[1])[0]} {mid(m[1])[1]-150} {mid(m[1])[0]} {mid(m[1])[1]-150} 900'); time.sleep(1); shot('file-info'); tap('^Protect$'); time.sleep(1.5); back(); x=texts(); i=next((i for i,t in enumerate(x) if t=='Videos over 500 MB'),None)
     if i is None: scroll_to('^Videos over 500 MB$'); x=texts(); i=x.index('Videos over 500 MB')
     ok('boulders' in x[i+1],'protected video has left its bucket: '+x[i+1])
+def folder():
+    """Share one folder by hand. It also holds a photo the gallery already knows, which must still count once."""
+    app(); tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); scroll_to('^Pick a folder$'); tap('^Pick a folder$'); time.sleep(3); shot('android-picker')
+    if not wait('^Documents$',5): tap('(?i)^show roots$'); time.sleep(1)
+    tap('^Documents$'); time.sleep(1); tap('^Bills$'); time.sleep(1); tap('(?i)^use this folder$'); tap('(?i)^allow$'); time.sleep(4); wait('Documents/Bills'); shot('folder-shared'); sh('input keyevent 4'); time.sleep(1); back(); wait('Checking for|Looking (around|for)',60,gone=True)
+    rows=mine("select source,count(*) from file where folder='Documents/Bills' group by source"); ok(rows=='0|1\n1|5'.replace('\\n','\n'),'Bills: 5 documents, and the photo inside it counted once: '+rows.replace('\n',' '))
+    tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_3.pdf$'); xy(mid(m[1])); shot('documents'); tap('^Bin$'); shot('documents-warning'); ok(bool(wait('no trash')),'warns that this folder has no trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
+    tap('^Bin pile waiting'); tap('^Delete 1 for good'); time.sleep(1); shot('delete-for-good'); there=lambda: 'bill_3.pdf' in sh('ls /sdcard/Documents/Bills'); tap('^Delete 1 for good$'); time.sleep(1.5); ok(there(),'the delete button does nothing until the box is ticked'); tap("^I understand"); tap('^Delete 1 for good$'); ok(bool(wait('deleted for good$',30)),'app reports it deleted'); shot('deleted'); ok(not there() and 'bill_2.pdf' in sh('ls /sdcard/Documents/Bills'),'that one file is gone and its neighbours are not')
+def crowd():
+    """Six thousand more photos: how long does everything take, and does the floor stay smooth?"""
+    import io,tarfile,random; from PIL import Image
+    stop(); b=io.BytesIO(); Image.effect_noise((320,240),60).convert('RGB').save(b,'JPEG'); base=b.getvalue(); tar=SHOTS/'crowd.tar'; n=6000; r=random.Random(3)
+    with tarfile.open(tar,'w') as t:
+        for i in range(n):
+            d=base+bytes([i%251,i//251])*(1+(i//2)%900 if i<1200 else i); f=tarfile.TarInfo(f'Crowd/C{i:05}.jpg'); f.size=len(d); f.mtime=time.time()-86400*(40+i%900); t.addfile(f,io.BytesIO(d))
+    adb('push',str(tar),'/data/local/tmp/crowd.tar'); tar.unlink(); sh('cd /sdcard/DCIM && tar xf /data/local/tmp/crowd.tar; rm /data/local/tmp/crowd.tar; content call --uri content://media --method scan_volume --arg external_primary'); 
+    sql_fix=(lambda: None); names=sql("select count(*) from files where _data like '%/Crowd/C%'"); app(); t=time.time(); wait('Checking for|Looking (around|for)',8); shot('crowd-scanning')
+    got=0
+    while time.time()-t<150 and got<6000: got=int(mine("select count(*) from file where folder='DCIM/Crowd'") or 0); time.sleep(.3)
+    ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); left=int(mine('select count(*) from analysis where looked=1')); a=time.time(); time.sleep(15); now=int(mine('select count(*) from analysis where looked=1')); print(f'     lookalike check: {(now-left)/(time.time()-a):.0f} photos a second on this emulator')
+    tap('^Stop$') if wait('^Stop$',2) else None; time.sleep(1); r=wait('Carry on Big Mess',3); 
+    tap('Carry on Big Mess' if r else '^Big Mess$'); time.sleep(1)
+    if not r: tap('Include the last'); tap('^Start$')
+    time.sleep(4); shot('crowd-floor'); sh(f'dumpsys gfxinfo {PKG} reset'); w,h=size()
+    for i in range(8):
+        t=tiles(); p=mid(pick(t)[1]); q=pile(['Keep','Bin','Later'][i%3]); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 700'); time.sleep(1)
+    g=sh(f'dumpsys gfxinfo {PKG}'); print('     while dragging:',', '.join(x.strip() for x in g.splitlines() if re.search(r'Total frames|Janky frames:|50th|90th',x))[:300]); print('     memory:',re.sub(r'\s+',' ',(re.search(r'TOTAL PSS:\s+\d+',sh(f'dumpsys meminfo {PKG}')) or ['?'])[0]),'KB')
+    ok(len(tiles())<=54,f'{len(tiles())} tiles drawn for {mine("select count(*) from tile")} waiting')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
     for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
 def health():
     log=adb('logcat','-d'); ok('FATAL EXCEPTION' not in log or PKG not in log.split('FATAL EXCEPTION',1)[1][:600],'no crashes'); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,pages,health]
+ALL=[setup,deny,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:

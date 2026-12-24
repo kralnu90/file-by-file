@@ -1,0 +1,46 @@
+# NOTES: handover
+
+**Status:** v0.1.0, first build. Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
+
+## Who worked on it
+- Kris: ideas, design, testing
+- Claude (Anthropic): code, pixel art, sounds
+- Muse (Meta): producer, design brief
+- Gemini: not used, so not credited
+
+No third-party art or sound. The Brick Pixel font and the room style come from Brick by Brick. The logo in Credits is Kralnu's own.
+
+## The one rule
+A bug here deletes family photos. So:
+
+- `core/TrashGate.kt` is the only thing that can make a `TrashPlan`, and `data/Mover.kt` is the only code that touches a real file, and it accepts nothing but a `TrashPlan`. Don't add another way in.
+- The gate checks, in order: the bin is exactly what was on the review screen; no protected or favourite files; permanent deletes had their own yes; and for every single file, asked of Android that second, that it still exists, hasn't changed, isn't a favourite now, and (for duplicates) that a surviving copy is still there.
+- After Android says yes, each file is looked up again before the app claims it moved.
+- Decisions store the file's place, size and date. If any changes, the decision is dropped, so a stale "bin" can't land on a different file.
+- A file seen both through the gallery and through a shared folder is one file (`PathKey`). Otherwise it would look like its own duplicate.
+
+## How it works
+- `core/` is plain Kotlin with no Android in it: sizes, buckets, duplicates, sessions, undo, the gate. Test it with `./gradlew :core:test`.
+- `app/data/`: `Scanner` lists files (MediaStore, plus folders picked by hand). `Analyser` reads them: files of equal size have both ends compared, then a full SHA-256. Lookalikes use a 128-bit picture fingerprint. Results are cached against place + size + date, so nothing is read twice. It rests in battery saver, below 20% battery, when the phone is warm, and whenever the app isn't on screen.
+- `Db` is plain SQLite. Every decision is saved as it happens; a floor is rebuilt from its tile list plus the decisions, so there's no separate "progress" to go wrong.
+- `Model` ties it together. `ui/` is Compose. `ui/Pixel.kt` holds all the art, drawn in code at 1 pixel = 1 art pixel.
+- Floor: at most 50 tiles exist at once, however many files are waiting. Each is a small bitmap frame with a 256 px thumbnail from a fixed-size memory cache. At most 12 fly at a time. As a wave empties, fewer are dug up, so the rug shows through.
+
+## Decisions worth knowing
+- **minSdk 30 (Android 11):** the first Android with a system trash for photos, videos and audio. targetSdk 36.
+- **No in-app updater.** The Kralnu Standard asks for one, but it needs internet permission and the brief says no internet. The brief won. New versions are installed by hand.
+- **Phone storage only.** Memory cards and cloud folders are refused, so the percentages stay about one thing.
+- **"Recent" uses the newest of taken, changed and arrived.** If a phone was set up in the last 30 days, everything copied over counts as recent, so buckets start out nearly empty. Settings can shorten it, or use Big Mess with recent files included.
+- **Undo starts afresh** after a trip to the trash and when a new tidy starts.
+- Bins over 1,000 files need more than one Android confirmation, because Android passes the list in one parcel with a size limit.
+
+## Android's limits, not ours
+- Android won't let an app see PDFs, zips and the like in Download, or let anyone share the whole Download folder. You can pick a folder inside it, or pick files (hold one, Select all).
+- Folders shared by hand have no trash. Deleting there is permanent, so it has its own list, warning and tick box.
+- Trashed files still take up space until Android clears them after about 30 days, or you empty the trash in your gallery or files app. There's no standard "open trash" button, so the app says so and offers "In the trash", where files can be put back.
+- Favourites are only known if your gallery app tells Android. Google Photos often doesn't.
+
+## Releasing
+1. Bump `versionNameNow` and `versionCode` in `app/build.gradle.kts`, and add a What's New line in `ui/Screens.kt`.
+2. Push. GitHub runs everything, including `tests/device_test.py` on four Android versions.
+3. Signed builds need the key: [docs/SIGNING.md](docs/SIGNING.md).
