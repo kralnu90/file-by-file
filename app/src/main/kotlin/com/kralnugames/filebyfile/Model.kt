@@ -1,0 +1,229 @@
+package com.kralnugames.filebyfile
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.core.content.edit
+import com.kralnugames.filebyfile.core.*
+import com.kralnugames.filebyfile.data.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+
+class App : Application() { lateinit var model: Model; override fun onCreate() { super.onCreate(); model = Model(this) } }
+
+data class Settings(val oldDays: Int = 182, val recentDays: Int = 30, val sound: Boolean = true, val vibrate: Boolean = true, val calm: Boolean = false, val tileSize: Int = 1)
+
+enum class Stage { IDLE, LISTING, HASHING, LOOKING }
+/** [found] counts files as they turn up. [done]/[total] is the slow reading that follows. */
+data class ScanState(val stage: Stage = Stage.IDLE, val found: Map<Category, Int> = emptyMap(), val done: Int = 0, val total: Int = 0, val paused: Boolean = false, val resting: String? = null, val stopped: Boolean = false, val at: Long = 0, val hashesLeft: Int = 0, val looksLeft: Int = 0)
+
+/** Worked out from the library in the background whenever it changes. */
+data class Overview(val lib: Library, val totals: StorageTotals, val categories: List<Share>, val folders: List<Share>, val buckets: List<Bucket>, val review: BinReview)
+
+data class MoveReport(val moved: List<FileItem>, val failed: List<Held>, val deleted: List<FileItem>, val saidNo: Boolean, val freeBefore: Long, val freeAfter: Long)
+
+class Model(private val app: Application) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val db = Db(app); val scanner = Scanner(app); val sound = Sound(app); val thumbs = Thumbs(app)
+    private val analyser = Analyser(app, db); private val mover = Mover(app)
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var ready by mutableStateOf(false); private set
+    var settings by mutableStateOf(loadSettings()); private set
+    var sight by mutableStateOf(scanner.sight()); private set
+    var totals by mutableStateOf(StorageTotals(1, 1)); private set
+    var lib by mutableStateOf(Library(emptyList(), now = System.currentTimeMillis())); private set
+    var overview by mutableStateOf<Overview?>(null); private set
+    var scan by mutableStateOf(ScanState()); private set
+    var sessions by mutableStateOf<Map<Mode, Session>>(emptyMap()); private set
+    var current by mutableStateOf<Session?>(null); private set
+    /** Goes up whenever the floor should be looked at again. */
+    var floorTick by mutableIntStateOf(0); private set
+    var canUndo by mutableStateOf(false); private set
+    var history by mutableStateOf<List<HistoryRow>>(emptyList()); private set
+    var trash by mutableStateOf<List<Pair<FileItem, Long>>>(emptyList()); private set
+    var report by mutableStateOf<MoveReport?>(null)
+    var busy by mutableStateOf<String?>(null); private set
+    var message by mutableStateOf<String?>(null)
+    val befores = HashMap<Long, String>()
+
+    private lateinit var book: DecisionBook
+    private var choices: Map<String, String> = emptyMap()
+    private var protection: List<Triple<String, String, Int>> = emptyList()
+    private var scanJob: Job? = null; private var overviewJob: Job? = null; private var trashJob: Job? = null
+    private val visible = MutableStateFlow(false)
+    /** Set by the activity: shows one of Android's own confirmations and says whether the answer was yes. */
+    var ask: ((IntentSender) -> Unit)? = null
+    private var answer: CompletableDeferred<Boolean>? = null
+
+    init { sound.on = settings.sound; scope.launch { load() } }
+
+    private suspend fun load() {
+        val files = withContext(Dispatchers.IO) { db.files() }; val dec = withContext(Dispatchers.IO) { db.decisions() }; val journal = withContext(Dispatchers.IO) { db.journal() }
+        choices = withContext(Dispatchers.IO) { db.choices() }; protection = withContext(Dispatchers.IO) { db.protection() }
+        book = DecisionBook(dec, journal, db); canUndo = book.canUndo
+        withContext(Dispatchers.IO) { db.openSessions().map { s -> befores[s.id] = s.before; Session(s.id, s.mode, s.started, db.tiles(s.id), s.includeRecent) } }.let { l -> sessions = l.associateBy { it.mode } }
+        lastSession = withContext(Dispatchers.IO) { db.lastSessionId() }
+        scan = scan.copy(at = prefs.getLong("scanAt", 0)); totals = withContext(Dispatchers.IO) { scanner.totals() }
+        rebuild(files); refreshHistory(); ready = true
+        if (visible.value) returned()
+    }
+    private var lastSession = 0L
+    private val sessionId get() = current?.id ?: lastSession
+
+    // ---- library ----
+    private fun rebuild(files: List<FileItem> = lib.files) {
+        val stamps = files.associate { it.id to it.stamp }
+        lib = Library(files, analyser.known(files), book.decisions, protection.filter { it.third == 1 }.mapTo(HashSet()) { it.first },
+            protection.filter { it.third == -1 && stamps[it.first] == it.second }.mapTo(HashSet()) { it.first }, Rules(settings.oldDays, settings.recentDays), sessionId, System.currentTimeMillis())
+        changed()
+    }
+    private fun changed() {
+        current?.let { s -> db.moveTiles(s.id, s.settle(lib)) }; floorTick++; canUndo = book.canUndo
+        overviewJob?.cancel(); val l = lib; val t = totals; val c = choices
+        overviewJob = scope.launch { if (overview != null) delay(120); val o = withContext(Dispatchers.Default) { Overview(l, t, Breakdown.categories(l.files, t), Breakdown.folders(l.files, t), Buckets.all(l, c), TrashGate.review(l)) }; overview = o }
+    }
+
+    // ---- coming and going ----
+    fun shown() { visible.value = true; if (ready) returned() }
+    fun hidden() { visible.value = false; scope.launch(Dispatchers.IO) { db.flush() } }
+    /** Back on screen: catch up with anything that changed outside the app. */
+    private fun returned() {
+        val s = scanner.sight(); val moved = s != sight; sight = s
+        if (!s.anything) { if (lib.files.isNotEmpty() && moved) rebuild(emptyList()); return }
+        if (scanJob?.isActive == true && !moved) return
+        if (scan.stopped && !moved && scan.at > 0) return
+        scope.launch { val g = withContext(Dispatchers.IO) { scanner.generation() }; if (moved || scan.at == 0L || g != prefs.getString("generation", "") || s.folders.isNotEmpty() || analyser.toHash(lib.files).isNotEmpty() || analyser.toLook(lib.files).isNotEmpty()) startScan() }
+    }
+
+    // ---- scanning ----
+    fun startScan() {
+        if (busy != null) return
+        scanJob?.cancel(); scan = scan.copy(stage = Stage.LISTING, found = emptyMap(), done = 0, total = 0, paused = false, resting = null, stopped = false)
+        scanJob = scope.launch {
+            try {
+                sight = scanner.sight()
+                val counts = HashMap<Category, Int>(); val me = coroutineContext
+                fun found(l: List<FileItem>) { me.ensureActive(); synchronized(counts) { l.forEach { counts.merge(it.category, 1, Int::plus) }; val c = HashMap(counts); scope.launch { if (scan.stage == Stage.LISTING) scan = scan.copy(found = c) } } }
+                val gen = withContext(Dispatchers.IO) { scanner.generation() }
+                val files = withContext(Dispatchers.IO) { PathKey.mergeViews(scanner.media(::found) + scanner.documents(::found)) }
+                totals = withContext(Dispatchers.IO) { scanner.totals() }
+                reconcile(files); db.saveFiles(files); val at = System.currentTimeMillis()
+                prefs.edit { putLong("scanAt", at); putString("generation", gen) }; rebuild(files)
+                scan = scan.copy(stage = Stage.HASHING, at = at, hashesLeft = analyser.toHash(files).size, looksLeft = analyser.toLook(files).size)
+                var shown = System.currentTimeMillis()
+                val step: suspend (Int, Int) -> Unit = { n, of -> rest(); val t = System.currentTimeMillis(); withContext(Dispatchers.Main) { if (n % 5 == 0 || of < 50) scan = scan.copy(done = n, total = of); if (t - shown > 4000) { shown = t; rebuild() } } }
+                withContext(Dispatchers.IO) { analyser.hash(files, step) }; rebuild()
+                scan = scan.copy(stage = Stage.LOOKING, done = 0, total = 0, hashesLeft = 0)
+                withContext(Dispatchers.IO) { analyser.look(files, step) }; rebuild()
+                scan = scan.copy(stage = Stage.IDLE, looksLeft = 0)
+            } catch (e: SecurityException) { scan = scan.copy(stage = Stage.IDLE, stopped = true); sight = scanner.sight() }
+        }
+    }
+    private suspend fun rest() {
+        currentCoroutineContext().ensureActive(); visible.first { it }
+        while (true) { val why = analyser.tired(); if (why == null && !scan.paused) break; withContext(Dispatchers.Main) { if (scan.resting != why) scan = scan.copy(resting = why) }; delay(if (scan.paused) 250 else 5000) }
+        if (scan.resting != null) withContext(Dispatchers.Main) { scan = scan.copy(resting = null) }
+    }
+    fun pauseScan(p: Boolean) { scan = scan.copy(paused = p) }
+    /** Keeps whatever was found. The dashboard says what hasn't been checked. */
+    fun stopScan() { val was = scan.stage; scanJob?.cancel(); if (was == Stage.LISTING) scan = scan.copy(stage = Stage.IDLE, stopped = true) else { scan = scan.copy(stage = Stage.IDLE, stopped = true, hashesLeft = analyser.toHash(lib.files).size, looksLeft = analyser.toLook(lib.files).size); rebuild() } }
+
+    /** If the app was closed while Android was moving files, the log still ends up right. */
+    private suspend fun reconcile(files: List<FileItem>) {
+        val here = files.mapTo(HashSet()) { it.id }; val missing = book.decisions.filter { it.value.pile == Pile.BIN && it.key !in here && it.key.startsWith("content://media/") }.keys
+        if (missing.isEmpty()) return
+        val t = withContext(Dispatchers.IO) { scanner.inTrash(missing) }.values.map { it.first }
+        if (t.isNotEmpty()) { db.logTrash(TrashEvent(System.currentTimeMillis(), sessionId, t.size, t.sumOf { it.size }, false), t); book.trashed(t.map { it.id }) }
+    }
+
+    // ---- permissions and folders ----
+    fun permissionsChanged() { sight = scanner.sight(); if (sight.anything) startScan() }
+    fun addDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        var ok = 0; var why: String? = null
+        for (u in uris) { why = Scanner.refusal(u) ?: try { app.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION); ok++; null } catch (e: SecurityException) { "Android wouldn't share that one for longer than a moment." } ?: why }
+        message = why ?: "Added ${Fmt.count(ok, "item")}."; if (ok > 0) permissionsChanged()
+    }
+    fun dropGrant(g: Grant) { try { app.contentResolver.releasePersistableUriPermission(g.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (e: SecurityException) { }; sight = scanner.sight(); startScan() }
+
+    // ---- decisions ----
+    /** Returns the files that actually changed pile. */
+    fun decide(wanted: Map<FileItem, Pile?>, label: String): Set<String> {
+        val o = book.apply(wanted, lib, sessionId, System.currentTimeMillis(), label)
+        if (o.refused.isNotEmpty()) message = "${Fmt.count(o.refused.size, "protected file")} left alone."
+        if (o.changed.isNotEmpty()) { lib = lib.with(book.decisions, sessionId); changed() }
+        return o.changed
+    }
+    fun undo() { val s = book.undo() ?: return; lib = lib.with(book.decisions, sessionId); changed(); message = "Undone: ${s.label}"; sound.play(Fx.UNDO) }
+    fun protect(f: FileItem, on: Boolean) { db.protect(f, on); protection = protection.filter { it.first != f.id } + Triple(f.id, f.stamp, if (on) 1 else -1); if (on && lib.pileOf(f.id) == Pile.BIN) book.apply(mapOf(f to null), lib, sessionId, System.currentTimeMillis(), "took ${f.name} out of the bin"); rebuild() }
+    fun chooseCopy(sha: String, f: FileItem) { choices = choices + (sha to f.id); db.choose(sha, f.id); current?.let { s -> s.tiles.filter { t -> t.isStack && f.id in t.ids }.forEach { t -> s.rekeep(t.seq, f.id)?.let { db.moveTiles(s.id, listOf(it)) } } }; changed() }
+
+    // ---- sessions ----
+    fun start(mode: Mode, includeRecent: Boolean = false): Boolean {
+        val id = maxOf(lastSession + 1, System.currentTimeMillis() / 1000); val l = lib.with(session = id)
+        val tiles = if (mode == Mode.QUICK) Planner.quick(l, choices) else Planner.big(l, choices, includeRecent)
+        if (tiles.isEmpty()) { message = "Nothing to tidy right now. The floor is clear!"; return false }
+        book.newPage(); val s = Session(id, mode, System.currentTimeMillis(), tiles, includeRecent); lastSession = id; s.settle(l)
+        val before = FloorPicture.of(s, l); befores[id] = before
+        db.startSession(SavedSession(id, mode, s.started, null, includeRecent, before), s.tiles, totals.used); sessions = sessions + (mode to s); current = s; lib = l; changed(); return true
+    }
+    fun resume(mode: Mode) { val s = sessions[mode] ?: return; current = s; lib = lib.with(session = s.id); changed() }
+    fun leaveFloor() { val s = current ?: return; if (s.open(lib).isEmpty()) end(s); current = null; refreshHistory() }
+    fun end(s: Session) { if (sessions[s.mode]?.id == s.id) { db.endSession(s.id, System.currentTimeMillis()); sessions = sessions - s.mode }; refreshHistory() }
+    fun refreshHistory() { scope.launch { history = withContext(Dispatchers.IO) { db.flush(); db.history() } } }
+
+    // ---- the trash ----
+    private suspend fun confirm(s: IntentSender): Boolean { val d = CompletableDeferred<Boolean>(); answer = d; (ask ?: return false)(s); return d.await() }
+    fun answered(yes: Boolean) { answer?.complete(yes); answer = null }
+
+    /** [shown] is what was on the review screen when the button was pressed. */
+    fun moveBin(shown: BinReview, permanent: Boolean, understood: Boolean) {
+        if (busy != null || trashJob?.isActive == true) return
+        if (scan.stage != Stage.IDLE) stopScan()
+        trashJob = scope.launch {
+            busy = "Checking every file once more…"
+            try {
+                val shas = shown.files.mapNotNull { lib.analysis[it.id]?.sha256 }.toSet()
+                val asked = shown.files + lib.files.filter { lib.analysis[it.id]?.sha256 in shas }
+                val fresh = withContext(Dispatchers.IO) { scanner.fresh(asked.distinctBy { it.id }) }
+                val go = when (val a = withContext(Dispatchers.Default) { TrashGate.approve(shown, lib, permanent, understood) { fresh[it.id] } }) { is Approval.No -> { message = a.why; return@launch }; is Approval.Go -> a }
+                val before = withContext(Dispatchers.IO) { scanner.totals() }; val moved = ArrayList<FileItem>(); val failed = ArrayList(go.held); var no = false
+                if (permanent) {
+                    busy = "Deleting…"
+                    withContext(Dispatchers.IO) { go.plan.files.forEach { mover.deleteForGood(go.plan, it) }; val left = scanner.fresh(go.plan.files); go.plan.files.forEach { if (it.id in left) failed += Held(it, "Its folder wouldn't let go of it.") else moved += it } }
+                } else for (i in go.plan.batches.indices) {
+                    val batch = go.plan.batches[i]; busy = if (go.plan.batches.size > 1) "Part ${i + 1} of ${go.plan.batches.size}: waiting for Android…" else "Waiting for Android…"
+                    val yes = confirm(mover.trashRequest(go.plan, i)); busy = "Checking what moved…"
+                    // Ask Android about each file rather than trusting the button press.
+                    val t = withContext(Dispatchers.IO) { scanner.inTrash(batch.map { it.id }) }
+                    batch.forEach { f -> if (f.id in t) moved += f else if (yes) failed += Held(f, "Android didn't move it.") }
+                    if (!yes) { no = true; break }
+                }
+                if (moved.isNotEmpty()) { db.logTrash(TrashEvent(System.currentTimeMillis(), sessionId, moved.size, moved.sumOf { it.size }, permanent), moved); book.trashed(moved.map { it.id }) }
+                totals = withContext(Dispatchers.IO) { scanner.totals() }
+                val gone = moved.mapTo(HashSet()) { it.id }; val files = lib.files.filter { it.id !in gone }; db.saveFiles(files); rebuild(files); refreshHistory(); refreshTrash()
+                report = MoveReport(if (permanent) emptyList() else moved, failed, if (permanent) moved else emptyList(), no, before.free, totals.free)
+                if (moved.isNotEmpty()) sound.play(Fx.DONE)
+            } finally { busy = null }
+        }
+    }
+    fun refreshTrash() { scope.launch { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t }); ids.mapNotNull { t[it] } } } }
+    fun restore(files: List<FileItem>) {
+        if (files.isEmpty() || busy != null) return
+        trashJob = scope.launch { busy = "Waiting for Android…"; try {
+            var back = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(mover.restoreRequest(l)); val still = withContext(Dispatchers.IO) { scanner.inTrash(l.map { it.id }) }; val b = l.filter { it.id !in still }; back += b.size; db.untrash(b.map { it.id }); if (!yes) break }
+            message = if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
+        } finally { busy = null }; startScan() }
+    }
+
+    // ---- settings ----
+    private fun loadSettings() = Settings().let { d -> Settings(prefs.getInt("old", d.oldDays), prefs.getInt("recent", d.recentDays), prefs.getBoolean("sound", d.sound), prefs.getBoolean("vibrate", d.vibrate), prefs.getBoolean("calm", d.calm), prefs.getInt("tile", d.tileSize)) }
+    fun set(s: Settings) { val rules = s.oldDays != settings.oldDays || s.recentDays != settings.recentDays; settings = s; sound.on = s.sound; prefs.edit { putInt("old", s.oldDays); putInt("recent", s.recentDays); putBoolean("sound", s.sound); putBoolean("vibrate", s.vibrate); putBoolean("calm", s.calm); putInt("tile", s.tileSize) }; if (rules) rebuild() }
+    fun resetDecisions() { db.resetDecisions(); book = DecisionBook(emptyMap(), emptyList(), db); choices = emptyMap(); sessions = emptyMap(); current = null; rebuild(); refreshHistory(); message = "All Keep, Bin and Later choices cleared. Your files weren't touched." }
+    fun wipe() { scanJob?.cancel(); db.wipe(); analyser.forget(); thumbs.clear(); prefs.edit { remove("scanAt"); remove("generation") }; protection = emptyList(); befores.clear(); book = DecisionBook(emptyMap(), emptyList(), db); choices = emptyMap(); sessions = emptyMap(); current = null; trash = emptyList(); scan = ScanState(stopped = true); rebuild(emptyList()); overview = null; refreshHistory(); message = "Forgotten. Your files weren't touched." }
+}

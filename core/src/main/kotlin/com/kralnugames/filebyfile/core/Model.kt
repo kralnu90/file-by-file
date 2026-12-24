@@ -87,8 +87,12 @@ class Library(
     val rules: Rules = Rules(),
     val session: Long = 0,
     val now: Long,
+    index: Map<String, FileItem>? = null,
 ) {
-    val byId: Map<String, FileItem> = files.associateBy { it.id }
+    val byId: Map<String, FileItem> = index ?: files.associateBy { it.id }
+    /** The same files with newer decisions. Cheap enough to do on every tap. */
+    fun with(decisions: Map<String, Decision> = this.decisions, session: Long = this.session) =
+        Library(files, analysis, decisions, protectedIds, unprotectedFavourites, rules, session, now, byId)
     /** Decisions whose file has moved, changed or gone are dropped here, so an old "bin" can never land on a different file. */
     val decisions: Map<String, Decision> = decisions.filter { (id, d) -> byId[id]?.stamp == d.stamp }
 

@@ -9,4 +9,4 @@ dependencyResolutionManagement {
     repositories { google { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*") } }; mavenCentral() }
 }
 rootProject.name = "file-by-file"
-include(":core")
+include(":core", ":app")

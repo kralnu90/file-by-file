@@ -15,7 +15,8 @@ object PathKey {
     fun fromDocId(docId: String): Triple<String, String, String>? {
         val volume = docId.substringBefore(':', "")
         val path = docId.substringAfter(':', "").trim('/')
-        if (volume.isEmpty() || path.isEmpty() || volume in setOf("msf", "raw", "msd", "image", "video", "audio", "document", "home")) return null
+        if (volume.isEmpty() || path.isEmpty() || volume in setOf("msf", "raw", "msd", "image", "video", "audio", "document")) return null
+        if (volume == "home") return fromDocId("primary:Documents/$path") // some phones give the Documents folder its own name
         return Triple(volume, path.substringBeforeLast('/', ""), path.substringAfterLast('/'))
     }
 
