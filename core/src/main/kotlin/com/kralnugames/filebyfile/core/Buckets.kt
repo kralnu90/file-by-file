@@ -20,12 +20,14 @@ object Buckets {
         val ok = lib.files.filter { lib.isSortable(it) }
         val exact = Duplicates.exact(lib, chosen); val extras = exact.flatMap { it.extras }
         val similar = Duplicates.similar(lib)
+        // Files left alone for being new weren't looked at here, so an empty bucket mustn't speak for them.
+        val older = if (leftOut(lib) == 0) "" else " older than ${lib.rules.recentDays} days"
         val shots = ok.filter { it.isScreenshot }
         fun age(f: FileItem) = lib.now - f.date
         val videos = ok.filter { it.type == FileType.VIDEO }
         val out = listOf(
-            Bucket("exact", BucketKind.EXACT, "Exact duplicates", "Identical copies. One of each always stays.", extras, extras.mapTo(HashSet()) { it.id }, exact = exact, emptyText = "No exact duplicates. Every file is one of a kind."),
-            Bucket("similar", BucketKind.SIMILAR, "Photos that look similar", "Not identical, so have a look before choosing.", similar.flatMap { it.files }, similar = similar, emptyText = "No lookalikes found."),
+            Bucket("exact", BucketKind.EXACT, "Exact duplicates", "Identical copies. One of each always stays.", extras, extras.mapTo(HashSet()) { it.id }, exact = exact, emptyText = if (older.isEmpty()) "No exact duplicates found." else "No exact duplicates among files$older."),
+            Bucket("similar", BucketKind.SIMILAR, "Photos that look similar", "Not identical, so have a look before choosing.", similar.flatMap { it.files }, similar = similar, emptyText = if (older.isEmpty()) "No lookalikes found." else "No lookalikes among photos$older."),
             Bucket("shots-old", BucketKind.SCREENSHOTS, "Screenshots older than a year", "Mostly forgotten.", shots.filter { age(it) >= 365 * DAY_MS }, emptyText = "No old screenshots. Tidy!"),
             Bucket("shots-mid", BucketKind.SCREENSHOTS, "Screenshots, 6 to 12 months old", "Probably done with.", shots.filter { age(it) in 182 * DAY_MS until 365 * DAY_MS }, emptyText = "None from that stretch."),
             Bucket("shots-new", BucketKind.SCREENSHOTS, "Screenshots from the last 6 months", "You might still want some of these.", shots.filter { age(it) < 182 * DAY_MS }, emptyText = "None waiting."),
@@ -38,6 +40,9 @@ object Buckets {
         )
         return out.map { b -> if (b.kind == BucketKind.EXACT || b.kind == BucketKind.SIMILAR) b else b.copy(files = b.files.sortedByDescending { it.size }) }.sortedByDescending { it.size }
     }
+
+    /** How many files are missing from every bucket only because they're new. */
+    fun leftOut(lib: Library) = lib.files.count { lib.isRecent(it) && lib.isSortable(it, true) }
 
     fun months(days: Int): String { val m = Math.round(days / 30.4).toInt(); return if (m % 12 == 0) Fmt.count(m / 12, "year") else Fmt.count(m, "month") }
 }

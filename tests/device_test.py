@@ -82,7 +82,7 @@ def android(on):
         time.sleep(3)
     time.sleep(6); sh('input keyevent 82; wm dismiss-keyguard; input keyevent 3')
 def storage(): return sh('touch /sdcard/ready && rm /sdcard/ready && echo yes',20).strip()=='yes'
-def setup():
+def setup(again=2):
     if 'ranchu' not in sh('getprop ro.hardware') and 'goldfish' not in sh('getprop ro.hardware'): raise SystemExit('Not an emulator. Stopping.')
     adb('root'); time.sleep(3); adb('wait-for-device'); stop(); adb('uninstall',PKG)
     sh('settings put global hide_error_dialogs 1; svc power stayon true; input keyevent 82; wm dismiss-keyguard; settings put system screen_off_timeout 1800000')
@@ -101,6 +101,11 @@ def setup():
         if _==2: print('     storage never came up, so restarting Android'); android(False); android(True)
         time.sleep(8)
     if API>=36: print('     clock:',sh(f'date @{int(time.time())}').strip())
+    new=lambda: listed(f'media_type in (1,2,3) and _size>0 and date_added>{int(time.time())-40*86400}')
+    if API>=36:
+        k=new()
+        if k and again: print(f'     Android gave {k} files today as their date, so copying them again'); return setup(again-1)
+        ok(k==0,f'every test file looks old enough: {k} do not')
     ok(n>=80,f'Android has listed the test files: {n}'); backdate()
     ok('Success' in adb('install','-r',APK),f'installs on API {API}')
 def listed(where): return sh(f'content query --uri content://media/external/file --projection _id --where "{where}" 2>&1',60).count('Row:')
@@ -165,6 +170,7 @@ def duplicates():
     e=exp(); app(); tap('^Buckets$'); 
     if not wait('^Exact duplicates$',4): scroll_to('^Exact duplicates$')
     tap('^Exact duplicates$'); time.sleep(2); x=texts(); ok('Keeping the camera original.' in x,'explains the copy it keeps'); shot('duplicates-bucket')
+    if API>=36: print('     files with a recent date now:',listed(f'media_type in (1,2,3) and date_added>{int(time.time())-40*86400}'))
     tap('^Bin$'); shot('duplicates-confirm'); tap('^Yes, bin 8$'); time.sleep(1); ok(not trashed(),'binning moves nothing by itself'); back(); back()
     tap('^Bin pile waiting'); time.sleep(1.5); shot('bin-review'); ok(bool(wait('8 files')),'review lists 8 files'); tap('^Move 8 files to trash$'); wait("(?i)^(deny|don.t allow|cancel)$",40); shot('android-confirms'); tap("(?i)^(deny|don.t allow|cancel)$")
     ok(bool(wait('You said no',40)) and not trashed(),'said no to Android: nothing moved'); shot('said-no'); tap('still waiting'); tap('^Move 8 files to trash$'); tap('(?i)^(allow|move to trash)$',40)

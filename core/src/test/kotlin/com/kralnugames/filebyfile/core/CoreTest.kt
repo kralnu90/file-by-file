@@ -207,4 +207,9 @@ class CoreTest {
         Buckets.all(l); val big = Planner.big(l); val s = Session(1, Mode.BIG, NOW, big); s.settle(l); println("20,000 files: buckets + plan + first floor in ${(System.nanoTime() - t) / 1_000_000} ms")
         val t2 = System.nanoTime(); repeat(20) { s.settle(l); s.onFloor(l); s.progress(l) }; println("one floor refresh: ${(System.nanoTime() - t2) / 20_000_000.0} ms")
     }
+    @Test fun emptyBucketsDontSpeakForNewFiles() {
+        val a = file("a", days = 1); val b = file("b", days = 1); val l = lib(listOf(a, b), mapOf("a" to "x", "b" to "x")); val e = Buckets.all(l).first { it.id == "exact" }
+        assertTrue(e.files.isEmpty()); assertEquals(2, Buckets.leftOut(l)); assertEquals("No exact duplicates among files older than 30 days.", e.emptyText)
+        assertEquals("No exact duplicates found.", Buckets.all(lib(listOf(file("old", days = 90)))).first { it.id == "exact" }.emptyText)
+    }
 }

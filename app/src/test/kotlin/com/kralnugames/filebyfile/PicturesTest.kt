@@ -68,7 +68,7 @@ class PicturesTest {
 
     @Test fun firstOpen() { val m = model(false); show(m); shot("00-first-open"); go(Route.SIGHT); shot("01-what-it-can-see") }
     @Test fun pages() { val m = model(); show(m); shot("02-home")
-        go(Route.SPACE); shot("03-space"); go(Route.BUCKETS); shot("04-buckets")
+        go(Route.SPACE); shot("03-space"); go(Route.BUCKETS); shot("04-buckets"); rule.runOnUiThread { m.set(m.settings.copy(recentDays = 4000)) }; run { val end = System.currentTimeMillis() + 10_000; while (m.overview!!.buckets.any { it.files.isNotEmpty() }) { check(System.currentTimeMillis() < end); Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) } }; shot("18-buckets-all-new"); rule.runOnUiThread { m.set(m.settings.copy(recentDays = 30)) }; run { val end = System.currentTimeMillis() + 10_000; while (m.overview!!.buckets.all { it.files.isEmpty() }) { check(System.currentTimeMillis() < end); Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(5) } }
         go(Route.BUCKET, m.overview!!.buckets.first { it.title == "Exact duplicates" }.id.toString()); shot("05-duplicates")
         listOf(Route.SETTINGS, Route.MORE, Route.HOW, Route.CREDITS, Route.PRIVACY, Route.NEWS, Route.HISTORY).forEach { go(it); shot("2${it.ordinal}-${it.name.lowercase()}") } }
     @Test fun quick() { val m = model(); show(m); rule.runOnUiThread { m.start(Mode.QUICK); nav.go(Route.FLOOR) }; shot("06-floor")

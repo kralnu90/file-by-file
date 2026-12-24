@@ -13,15 +13,16 @@ import com.kralnugames.filebyfile.core.*
 private val GREY = 0xFF5B4660
 private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILAR, BucketKind.BLURRY -> "photo"; BucketKind.SCREENSHOTS -> "news"; BucketKind.VIDEOS -> "play"; BucketKind.DOWNLOADS -> "bucket"; BucketKind.DOCUMENTS -> "folder"; BucketKind.TINY -> "more" }
 
-@Composable fun BucketRow(b: Bucket) { val nav = LocalNav.current; val used = LocalModel.current.totals.used
+@Composable fun BucketRow(b: Bucket) { val nav = LocalNav.current; val m = LocalModel.current; val used = m.totals.used
     Row(Modifier.fillMaxWidth().block(if (b.files.isEmpty()) 0xFFEFE0CF else CREAM).clickable(b.files.isNotEmpty(), role = Role.Button) { nav.go(Route.BUCKET, b.id) }.padding(13.dp, 12.dp, 13.dp, 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Ic(icon(b.kind)); Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) { T(b.title, 19); T(if (b.files.isEmpty()) b.emptyText else sizeLine(b.files.size, b.size, used), 16, GREY) } } }
+        Ic(icon(b.kind)); Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) { T(b.title, 19); T(if (b.files.isEmpty()) (if (b.kind == BucketKind.EXACT && m.scan.unsure) "Not finished checking yet." else b.emptyText) else sizeLine(b.files.size, b.size, used), 16, GREY) } } }
 
 @Composable fun BucketList() { val m = LocalModel.current; val o = m.overview; val nav = LocalNav.current
     Page("Buckets") { if (o == null || !m.sight.anything) { T("Nothing to sort into buckets yet. Let File by File see some files first."); Btn("What it can see", "eye") { nav.go(Route.SIGHT) }; return@Page }
         T("Biggest first. A file can be in more than one bucket. Protected files, favourites and anything from the last ${m.settings.recentDays} days are left out.", 16, GREY)
         if (m.scan.hashesLeft > 0) T("${m.scan.hashesLeft} files haven't been checked for duplicates yet, so there may be more.", 16, 0xFFA02A42)
         if (m.scan.looksLeft > 0) T("${m.scan.looksLeft} photos haven't been checked for lookalikes or blur yet.", 16, 0xFFA02A42)
+        val new = remember(o) { Buckets.leftOut(o.lib) }; if (new > 0) Card(fill = SUN) { T("${Fmt.count(new)} left out for being new", 19); T("They changed or arrived in the last ${m.settings.recentDays} days. On a newly set-up phone, everything copied across counts as new. You can shorten that in Settings.", 16); Btn("Open Settings", "gear", size = 16) { nav.go(Route.SETTINGS) } }
         o.buckets.forEach { BucketRow(it) } } }
 
 @Composable private fun Cell(f: FileItem, ticked: Boolean?, note: String? = null, noteCol: Long = GREY, action: Pair<String, () -> Unit>? = null, look: () -> Unit, tap: () -> Unit) =

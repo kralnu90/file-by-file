@@ -19,7 +19,10 @@ data class Settings(val oldDays: Int = 182, val recentDays: Int = 30, val sound:
 
 enum class Stage { IDLE, LISTING, HASHING, LOOKING }
 /** [found] counts files as they turn up. [done]/[total] is the slow reading that follows. */
-data class ScanState(val stage: Stage = Stage.IDLE, val found: Map<Category, Int> = emptyMap(), val done: Int = 0, val total: Int = 0, val paused: Boolean = false, val resting: String? = null, val stopped: Boolean = false, val at: Long = 0, val hashesLeft: Int = 0, val looksLeft: Int = 0)
+data class ScanState(val stage: Stage = Stage.IDLE, val found: Map<Category, Int> = emptyMap(), val done: Int = 0, val total: Int = 0, val paused: Boolean = false, val resting: String? = null, val stopped: Boolean = false, val at: Long = 0, val hashesLeft: Int = 0, val looksLeft: Int = 0) {
+    /** Duplicates haven't been fully checked, so "none" can't be claimed yet. */
+    val unsure get() = stage == Stage.LISTING || stage == Stage.HASHING || hashesLeft > 0
+}
 
 /** Worked out from the library in the background whenever it changes. */
 data class Overview(val lib: Library, val totals: StorageTotals, val categories: List<Share>, val folders: List<Share>, val buckets: List<Bucket>, val review: BinReview)
