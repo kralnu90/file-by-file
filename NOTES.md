@@ -16,6 +16,7 @@ A bug here deletes family photos. So:
 - `core/TrashGate.kt` is the only thing that can make a `TrashPlan`, and `data/Mover.kt` is the only code that touches a real file, and it accepts nothing but a `TrashPlan`. Don't add another way in.
 - The gate checks, in order: the bin is exactly what was on the review screen; no protected or favourite files; permanent deletes had their own yes; and for every single file, asked of Android that second, that it still exists, hasn't changed, isn't a favourite now, and (for duplicates) that a surviving copy is still there.
 - After Android says yes, each file is looked up again before the app claims it moved.
+- No answer from Android is never read as "gone" or "moved". `askAndroid` retries for a few seconds, then throws `NoAnswer`, and the app says it couldn't check. `NoAnswerTest` breaks the media service on purpose to prove it.
 - Decisions store the file's place, size and date. If any changes, the decision is dropped, so a stale "bin" can't land on a different file.
 - A file seen both through the gallery and through a shared folder is one file (`PathKey`). Otherwise it would look like its own duplicate.
 

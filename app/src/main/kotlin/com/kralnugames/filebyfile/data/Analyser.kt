@@ -59,7 +59,7 @@ class Analyser(private val ctx: Context, private val db: Db) {
                 while (true) { currentCoroutineContext().ensureActive(); val r = s.read(buf); if (r < 0) break; md.update(buf, 0, r); total += r }
                 return if (total == f.size) hex(md.digest()) else null // it changed while being read, or the size on record is wrong: don't trust it
             }
-        } catch (e: java.io.IOException) { } catch (e: SecurityException) { }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: java.io.IOException) { } catch (e: RuntimeException) { }
         return null
     }
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }

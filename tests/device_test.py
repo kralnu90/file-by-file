@@ -204,7 +204,10 @@ def folder():
     if not wait('^Documents$',5): tap('(?i)^show roots$'); time.sleep(1)
     m=wait('^Documents$'); w,h=size()
     if m[1][3]>h*.72: scroll()   # the picker's own bottom bar covers it
-    tap('^Documents$'); time.sleep(1); tap('^Bills$'); time.sleep(1); tap('(?i)^use this folder$'); tap('(?i)^allow$'); time.sleep(4); wait('Documents/Bills'); shot('folder-shared'); sh('input keyevent 4'); time.sleep(1); back(); wait('Checking for|Looking (around|for)',60,gone=True)
+    tap('^Documents$'); time.sleep(1); tap('^Bills$'); time.sleep(1)
+    if API==33: xy((w//2,h-190)) # the picker's bottom button, which Android 13's tool can't measure
+    else: tap('(?i)^use this folder$')
+    tap('(?i)^allow$'); time.sleep(4); wait('Documents/Bills'); shot('folder-shared'); sh('input keyevent 4'); time.sleep(1); back(); wait('Checking for|Looking (around|for)',60,gone=True)
     rows=mine("select source,count(*) from file where folder='Documents/Bills' group by source"); ok(rows=='0|1\n1|5'.replace('\\n','\n'),'Bills: 5 documents, and the photo inside it counted once: '+rows.replace('\n',' '))
     tap('^Buckets$'); scroll_to('^Old documents$'); tap('^Old documents$'); time.sleep(1.5); m=wait('^bill_3.pdf$'); xy(mid(m[1])); shot('documents'); tap('^Bin$'); shot('documents-warning'); ok(bool(wait('no trash')),'warns that this folder has no trash'); tap('^Yes, bin 1$'); time.sleep(1); back(); back()
     tap('^Bin pile waiting'); tap('^Delete 1 for good'); time.sleep(1); shot('delete-for-good'); there=lambda: 'bill_3.pdf' in sh('ls /sdcard/Documents/Bills'); tap('^Delete 1 for good$'); time.sleep(1.5); ok(there(),'the delete button does nothing until the box is ticked'); tap("^I understand"); tap('^Delete 1 for good$'); ok(bool(wait('deleted for good$',30)),'app reports it deleted'); shot('deleted'); ok(not there() and 'bill_2.pdf' in sh('ls /sdcard/Documents/Bills'),'that one file is gone and its neighbours are not')

@@ -18,11 +18,11 @@ class Mover(ctx: Context) {
     fun trashRequest(plan: TrashPlan, batch: Int): IntentSender {
         check(!plan.permanent)
         val uris = plan.batches[batch].map { f -> check(f.source == Source.MEDIA); Uri.parse(f.id) }
-        return MediaStore.createTrashRequest(cr, uris, true).intentSender
+        return askAndroid { MediaStore.createTrashRequest(cr, uris, true).intentSender }
     }
 
     /** Puts files back where they were. The opposite of dangerous, so it needs no plan; Android still asks. */
-    fun restoreRequest(files: List<FileItem>): IntentSender = MediaStore.createTrashRequest(cr, files.map { Uri.parse(it.id) }, false).intentSender
+    fun restoreRequest(files: List<FileItem>): IntentSender = askAndroid { MediaStore.createTrashRequest(cr, files.map { Uri.parse(it.id) }, false).intentSender }
 
     /** Picked folders have no trash, so this is for good. The plan can only exist after its own separate yes. */
     fun deleteForGood(plan: TrashPlan, f: FileItem): Boolean {

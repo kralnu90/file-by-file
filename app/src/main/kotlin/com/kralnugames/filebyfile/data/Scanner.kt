@@ -23,6 +23,19 @@ data class Sight(val photos: Access, val videos: Access, val audio: Access, val 
 }
 data class Grant(val uri: Uri, val label: String, val isFolder: Boolean)
 
+/** Android's file service didn't answer. That means "don't know", and must never be read as "no such file". */
+class NoAnswer(cause: Throwable? = null) : java.io.IOException("Android's file service didn't answer", cause)
+
+/** Asks Android something a few times over, because its media service can fall over and come back within a second or two. */
+fun <T : Any> askAndroid(tries: Int = 4, wait: Long = 500, ask: () -> T?): T {
+    var why: Throwable? = null
+    repeat(tries) { i ->
+        if (i > 0) Thread.sleep(wait * i)
+        try { ask()?.let { return it } } catch (e: SecurityException) { throw e } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: RuntimeException) { why = e }
+    }
+    throw NoAnswer(why)
+}
+
 /** Reads the list of files Android lets the app see. Never opens, changes or removes one. */
 class Scanner(private val ctx: Context) {
     private val cr = ctx.contentResolver
@@ -66,10 +79,10 @@ class Scanner(private val ctx: Context) {
     }
 
     private fun query(where: String, trashed: Int, onFound: (List<FileItem>) -> Unit) = query(where, trashed, { _, _ -> }, onFound)
-    private fun query(where: String, trashed: Int, each: (FileItem, Cursor) -> Unit, onFound: (List<FileItem>) -> Unit): List<FileItem> {
+    private fun query(where: String, trashed: Int, each: (FileItem, Cursor) -> Unit, onFound: (List<FileItem>) -> Unit): List<FileItem> = askAndroid {
         val args = Bundle().apply { putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, where); putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, trashed) }
         val out = ArrayList<FileItem>()
-        cr.query(MediaStore.Files.getContentUri(VOLUME), COLS, args, null)?.use { c ->
+        cr.query(MediaStore.Files.getContentUri(VOLUME), COLS, args, null)?.let { it.use { c ->
             var from = 0
             while (c.moveToNext()) {
                 val type = when (c.getInt(1)) { FileColumns.MEDIA_TYPE_IMAGE -> FileType.IMAGE; FileColumns.MEDIA_TYPE_VIDEO -> FileType.VIDEO; FileColumns.MEDIA_TYPE_AUDIO -> FileType.AUDIO; else -> continue }
@@ -81,15 +94,15 @@ class Scanner(private val ctx: Context) {
                 if (out.size - from >= 100) { onFound(out.subList(from, out.size).toList()); from = out.size }
             }
             if (out.size > from) onFound(out.subList(from, out.size).toList())
-        }
-        return out
+            out
+        } }
     }
 
     /** Everything inside the folders and files picked by hand. */
     fun documents(onFound: (List<FileItem>) -> Unit): List<FileItem> {
         val out = ArrayList<FileItem>()
         for (g in sight().folders) try {
-            if (!g.isFolder) { doc(g.uri)?.let { out += it; onFound(listOf(it)) }; continue }
+            if (!g.isFolder) { (try { doc(g.uri) } catch (e: NoAnswer) { null })?.let { out += it; onFound(listOf(it)) }; continue }
             val dirs = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(g.uri)))
             while (dirs.isNotEmpty()) {
                 val here = ArrayList<FileItem>()
@@ -101,7 +114,8 @@ class Scanner(private val ctx: Context) {
         } catch (e: SecurityException) { /* the folder was moved or access was withdrawn: simply not visible */ } catch (e: IllegalArgumentException) { /* the folder is gone */ }
         return out
     }
-    private fun doc(u: Uri): FileItem? = try { cr.query(u, DOC_COLS, null, null, null)?.use { if (it.moveToFirst()) item(u, it) else null } } catch (e: Exception) { null }
+    /** Null means it isn't there: the documents service throws for a missing file, and gives no cursor at all only when it has died. */
+    private fun doc(u: Uri): FileItem? = try { (cr.query(u, DOC_COLS, null, null, null) ?: throw NoAnswer()).use { if (it.moveToFirst()) item(u, it) else null } } catch (e: NoAnswer) { throw e } catch (e: Exception) { null }
     private fun item(u: Uri, c: Cursor): FileItem {
         val id = c.getString(0); val shown = c.getString(1) ?: "unnamed"; val mime = c.getString(2).orEmpty()
         val place = if (u.authority == EXTERNAL) PathKey.fromDocId(id) else if (id.startsWith("raw:")) PathKey.fromRawDocId(id) else null

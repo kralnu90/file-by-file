@@ -26,6 +26,9 @@ data class Overview(val lib: Library, val totals: StorageTotals, val categories:
 
 data class MoveReport(val moved: List<FileItem>, val failed: List<Held>, val deleted: List<FileItem>, val saidNo: Boolean, val freeBefore: Long, val freeAfter: Long)
 
+private const val NO_ANSWER = "Android's file service stopped answering. Give it a moment, then try again."
+private const val UNSURE = "Android stopped answering, so this couldn't be checked. The next scan will show where it is."
+
 class Model(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val db = Db(app); val scanner = Scanner(app); val sound = Sound(app); val thumbs = Thumbs(app)
@@ -122,6 +125,7 @@ class Model(private val app: Application) {
                 withContext(Dispatchers.IO) { analyser.look(files, step) }; rebuild()
                 scan = scan.copy(stage = Stage.IDLE, looksLeft = 0)
             } catch (e: SecurityException) { scan = scan.copy(stage = Stage.IDLE, stopped = true); sight = scanner.sight() }
+            catch (e: NoAnswer) { scan = scan.copy(stage = Stage.IDLE, stopped = true); message = NO_ANSWER }
         }
     }
     private var restedAt = 0L
@@ -198,12 +202,13 @@ class Model(private val app: Application) {
                 val before = withContext(Dispatchers.IO) { scanner.totals() }; val moved = ArrayList<FileItem>(); val failed = ArrayList(go.held); var no = false
                 if (permanent) {
                     busy = "Deleting…"
-                    withContext(Dispatchers.IO) { go.plan.files.forEach { mover.deleteForGood(go.plan, it) }; val left = scanner.fresh(go.plan.files); go.plan.files.forEach { if (it.id in left) failed += Held(it, "Its folder wouldn't let go of it.") else moved += it } }
+                    withContext(Dispatchers.IO) { go.plan.files.forEach { f -> mover.deleteForGood(go.plan, f)
+                        try { if (f.id in scanner.fresh(listOf(f))) failed += Held(f, "Its folder wouldn't let go of it.") else moved += f } catch (e: NoAnswer) { failed += Held(f, UNSURE) } } }
                 } else for (i in go.plan.batches.indices) {
                     val batch = go.plan.batches[i]; busy = if (go.plan.batches.size > 1) "Part ${i + 1} of ${go.plan.batches.size}: waiting for Android…" else "Waiting for Android…"
-                    val yes = confirm(mover.trashRequest(go.plan, i)); busy = "Checking what moved…"
+                    val yes = confirm(withContext(Dispatchers.IO) { mover.trashRequest(go.plan, i) }); busy = "Checking what moved…"
                     // Ask Android about each file rather than trusting the button press.
-                    val t = withContext(Dispatchers.IO) { scanner.inTrash(batch.map { it.id }) }
+                    val t = try { withContext(Dispatchers.IO) { scanner.inTrash(batch.map { it.id }) } } catch (e: NoAnswer) { batch.forEach { failed += Held(it, UNSURE) }; break }
                     batch.forEach { f -> if (f.id in t) moved += f else if (yes) failed += Held(f, "Android didn't move it.") }
                     if (!yes) { no = true; break }
                 }
@@ -212,16 +217,16 @@ class Model(private val app: Application) {
                 val gone = moved.mapTo(HashSet()) { it.id }; val files = lib.files.filter { it.id !in gone }; db.saveFiles(files); rebuild(files); refreshHistory(); refreshTrash()
                 report = MoveReport(if (permanent) emptyList() else moved, failed, if (permanent) moved else emptyList(), no, before.free, totals.free)
                 if (moved.isNotEmpty()) sound.play(Fx.DONE)
-            } finally { busy = null; if (wasScanning) startScan() }
+            } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null; if (wasScanning || report?.failed?.any { it.why == UNSURE } == true) startScan() }
         }
     }
-    fun refreshTrash() { scope.launch { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t }); ids.mapNotNull { t[it] } } } }
+    fun refreshTrash() { scope.launch { try { trash = withContext(Dispatchers.IO) { db.flush(); val ids = db.trashedIds(); val t = scanner.inTrash(ids); db.untrash(ids.filter { it !in t }); ids.mapNotNull { t[it] } } } catch (e: NoAnswer) { message = NO_ANSWER } } }
     fun restore(files: List<FileItem>) {
         if (files.isEmpty() || busy != null) return
         trashJob = scope.launch { busy = "Waiting for Android…"; try {
-            var back = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(mover.restoreRequest(l)); val still = withContext(Dispatchers.IO) { scanner.inTrash(l.map { it.id }) }; val b = l.filter { it.id !in still }; back += b.size; db.untrash(b.map { it.id }); if (!yes) break }
+            var back = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); val still = withContext(Dispatchers.IO) { scanner.inTrash(l.map { it.id }) }; val b = l.filter { it.id !in still }; back += b.size; db.untrash(b.map { it.id }); if (!yes) break }
             message = if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
-        } finally { busy = null }; startScan() }
+        } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
     }
 
     // ---- settings ----
