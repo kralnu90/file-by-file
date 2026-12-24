@@ -224,8 +224,10 @@ class Model(private val app: Application) {
     fun restore(files: List<FileItem>) {
         if (files.isEmpty() || busy != null) return
         trashJob = scope.launch { busy = "Waiting for Android…"; try {
-            var back = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); val still = withContext(Dispatchers.IO) { scanner.inTrash(l.map { it.id }) }; val b = l.filter { it.id !in still }; back += b.size; db.untrash(b.map { it.id }); if (!yes) break }
-            message = if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
+            var back = 0; var lost = 0; for (l in files.chunked(TrashPlan.BATCH)) { val yes = confirm(withContext(Dispatchers.IO) { mover.restoreRequest(l) }); 
+                // Only files Android shows back in place count. One that has merely dropped off the trash list might be anywhere.
+                val here = withContext(Dispatchers.IO) { scanner.fresh(l) }; val b = l.filter { it.id in here }; back += b.size; if (yes) lost += l.size - b.size; db.untrash(b.map { it.id }); if (!yes) break }
+            message = if (lost > 0) "${if (back > 0) "${Fmt.count(back)} put back. " else ""}Android didn't confirm ${Fmt.count(lost)}. Look in your gallery's trash." else if (back == 0) "Nothing was moved." else "${Fmt.count(back)} put back."; refreshTrash()
         } catch (e: NoAnswer) { message = NO_ANSWER } finally { busy = null }; startScan() }
     }
 

@@ -71,12 +71,23 @@ def fsize(b):
     one=lambda v,u:(f'{round(v)}' if v>=99.95 else f'{v:.1f}'.removesuffix('.0'))+u
     return f'{b} bytes' if b<1000 else f'{int(b/1000+.5)} KB' if b<999500 else one(b/1e6,' MB') if b<999.95e6 else one(b/1e9,' GB')
 
+def android(on):
+    """Stops or starts all of Android except the bare system, and waits until storage is really back."""
+    if not on: sh('stop'); time.sleep(4); return
+    sh('setprop sys.boot_completed 0; start'); time.sleep(8)
+    for _ in range(60):
+        try:
+            if sh('getprop sys.boot_completed',10).strip()=='1' and storage(): break
+        except subprocess.TimeoutExpired: pass
+        time.sleep(3)
+    time.sleep(6); sh('input keyevent 82; wm dismiss-keyguard; input keyevent 3')
+def storage(): return sh('touch /sdcard/ready && rm /sdcard/ready && echo yes',20).strip()=='yes'
 def setup():
     if 'ranchu' not in sh('getprop ro.hardware') and 'goldfish' not in sh('getprop ro.hardware'): raise SystemExit('Not an emulator. Stopping.')
     adb('root'); time.sleep(3); adb('wait-for-device'); stop(); adb('uninstall',PKG)
     sh('settings put global hide_error_dialogs 1; svc power stayon true; input keyevent 82; wm dismiss-keyguard; settings put system screen_off_timeout 1800000')
     for _ in range(40):
-        if sh('touch /sdcard/ready && rm /sdcard/ready && echo yes',20).strip()=='yes': break
+        if storage(): break
         time.sleep(3)
     if not (WORK/'expected.json').exists(): subprocess.run([sys.executable,str(HERE/'make_files.py'),str(WORK)],check=True)
     sh('rm -rf /sdcard/DCIM/* /sdcard/Pictures/* /sdcard/Download/* /sdcard/Documents/* /sdcard/Movies/* /sdcard/Music/*')
@@ -86,6 +97,7 @@ def setup():
         try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=int(sql("select count(*) from files where media_type in (1,2,3) and _size>0") or 0)
         except (subprocess.TimeoutExpired,ValueError): pass
         if n>=80: break
+        if _==2: print('     storage never came up, so restarting Android'); android(False); android(True)
         time.sleep(8)
     ok(n>=80,f'Android has listed the test files: {n}'); backdate()
     ok('Success' in adb('install','-r',APK),f'installs on API {API}')
@@ -93,7 +105,10 @@ def backdate():
     """Files copied in just now all count as added today. Give them the dates they pretend to have, and mark the favourites."""
     names=sql("select name from sqlite_master where type='trigger' and tbl_name='files'").split(); trig=sql("select replace(sql,char(10),' ')||';' from sqlite_master where type='trigger' and tbl_name='files'")
     f=SHOTS/'fix.sql'; f.write_text('begin;'+''.join(f'drop trigger {n};' for n in names)+"update files set date_added=date_modified;update files set is_favorite=1 where _display_name like 'IMG_fav%';"+trig+'commit;'); adb('push',str(f),'/data/local/tmp/fix.sql'); f.unlink()
-    print(sh(f'sqlite3 {media()} < /data/local/tmp/fix.sql 2>&1').strip())
+    db=media(); safe=API>=36   # Android 16's media service has died of disk errors after being edited while it ran
+    if safe: android(False)
+    print(sh(f'sqlite3 {db} < /data/local/tmp/fix.sql 2>&1').strip())
+    if safe: android(True)
     ok(sql("select count(*) from files where is_favorite=1")=='3','three gallery favourites set')
 
 def deny():
@@ -158,7 +173,8 @@ def restore():
     for left in (7,6,5):
         m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
         if not m: return
-        xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash'); time.sleep(5.5)
+        xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash')
+        if n!=left: print('     on disk:',trashed(),'| in the index:',sql("select _id,is_trashed,_data from files where _data like '%_dup%'").replace('\n',' ')[:900],'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x]); time.sleep(5.5)
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])

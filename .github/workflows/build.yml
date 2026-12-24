@@ -76,7 +76,7 @@ jobs:
       matrix:
         api: [30, 33, 34, 36]
         part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages']
-        include: [{ api: 34, part: 'allow crowd' }, { api: 34, part: 'partial' }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages', release: true }]
+        include: [{ api: 34, part: 'allow crowd' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4

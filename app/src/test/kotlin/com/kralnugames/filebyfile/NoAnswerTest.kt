@@ -67,6 +67,8 @@ class NoAnswerTest {
     @Test fun `restore says so when the service throws`() = noClaimOfRestore(ShakyMedia.Mood.THROWS)
     @Test fun `restore says so when the service is silent`() = noClaimOfRestore(ShakyMedia.Mood.SILENT)
 
+    @Test fun `a file Android loses track of is not called put back`() { trashAll(); yes(false) { ShakyMedia.files.remove(2L) }; m.restore(m.trash.map { it.first }); until("told") { m.message?.startsWith("2 files put back. Android didn't confirm 1 file.") == true } }
+
     private fun noClaimOfTrash(mood: ShakyMedia.Mood) { binAll(); yes(true) { ShakyMedia.mood = mood }; m.moveBin(m.overview!!.review, false, false); until("report") { m.report != null && m.busy == null }
         assertEquals(0, m.report!!.moved.size); assertEquals(3, m.report!!.failed.size); assertTrue(m.report!!.failed.all { "couldn't be checked" in it.why }); assertEquals("nothing forgotten", 3, m.lib.files.size)
         until("scan gave up") { m.scan.stage == Stage.IDLE }; ShakyMedia.mood = ShakyMedia.Mood.FINE; m.startScan(); until("next scan sorts it out") { m.lib.files.isEmpty() && m.scan.stage == Stage.IDLE }; assertEquals(3, m.db.also { it.flush() }.trashedIds().size) }
