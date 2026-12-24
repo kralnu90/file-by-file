@@ -1,0 +1,15 @@
+.gradle/
+build/
+.kotlin/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# Signing: never in this repo
+*.jks
+*.keystore
+*.p12
+keystore.properties
+# Built apps go to GitHub Releases, not into git
+*.apk
+*.aab
