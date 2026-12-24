@@ -31,7 +31,9 @@ jobs:
       - name: No internet permission has crept in
         run: |
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump permissions app/build/outputs/apk/debug/app-debug.apk | tee perms.txt
-          ! grep -E 'INTERNET|MANAGE_EXTERNAL_STORAGE|MANAGE_MEDIA|ACCESS_NETWORK' perms.txt
+          # Only these. All-files access was approved by Kris after v0.2.0; anything new needs asking about first.
+          ok='READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|READ_MEDIA_AUDIO|READ_MEDIA_VISUAL_USER_SELECTED|READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|REQUEST_DELETE_PACKAGES|PACKAGE_USAGE_STATS'
+          grep '^uses-permission' perms.txt | grep -vE "'(android\.permission\.($ok)|com\.kralnugames\.filebyfile(\.test)?\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" && exit 1 || echo 'Nothing unexpected.'
       - name: Signed build
         env:
           KEY: ${{ secrets.FBF_KEYSTORE_BASE64 }}
