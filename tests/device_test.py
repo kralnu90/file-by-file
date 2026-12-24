@@ -92,6 +92,13 @@ def allow():
     ok(len([t for t in texts() if t=='Can see all'])>=(1 if API<33 else 2) or not [t for t in texts() if t=='Allow'],'everything it asked for is granted')
     back(); wait('Quick Tidy'); t=time.time(); time.sleep(1); shot('home')
     done=wait('Checking for|Looking (around|for)|Resting',180,gone=True); ok(bool(done),f'scan and checks finished in about {time.time()-t:.0f}s'); shot('home-scanned')
+def partial():
+    """Android 14 and up can share just a few photos. The app must say so and count only those."""
+    app(); tap('Choose what it can see'); tap('^Allow$'); shot('partial-question'); tap('(?i)^(allow limited access|select photos and videos)$'); time.sleep(4); shot('partial-picker')
+    m=wait('(?i)^photo taken',20)
+    if not m: ok(False,f'photo picker shows photos: {texts()[:20]}'); return
+    xy(mid(m[1])); tap(r'(?i)^(allow|add|done)( \(?1\)?.*)?$'); time.sleep(3); shot('partial-chosen'); ok(bool(wait('only the ones you picked')),'says it can see only the picked ones'); back(); time.sleep(2)
+    n=mine('select count(*) from file'); ok(n=='1',f'lists the one shared photo and nothing else: {n}'); tap('^Space$'); time.sleep(1); x=texts(); i=x.index('Photos') if 'Photos' in x else None; ok(i is not None and x[i+2].endswith('1 file'),'space page counts that one photo only'); shot('partial-space'); back()
 def dashboard():
     """Every number on the space page against the files that were really made."""
     e=exp(); want={}
@@ -209,7 +216,7 @@ def pages():
 def health():
     log=adb('logcat','-d'); ok('FATAL EXCEPTION' not in log or PKG not in log.split('FATAL EXCEPTION',1)[1][:600],'no crashes'); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,crowd,health]
+ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:
