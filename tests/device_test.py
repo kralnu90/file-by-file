@@ -12,12 +12,18 @@ def ok(c,m):
     global fails; print(f"[{time.time()-t0:4.0f}s] {'ok  ' if c else 'FAIL'} {m}",flush=True); fails+=not c
     if not c: shot('FAIL')
 def shot(n): N[0]+=1; (SHOTS/f'{N[0]:02}-{n}.png').write_bytes(adb('exec-out','screencap','-p',raw=True))
+def walk(e,up,out):
+    """Every node with its bounds, plus the bounds of the nearest button around it that is in view."""
+    for n in e:
+        b=list(map(int,re.findall(r'-?\d+',n.attrib['bounds']))); out.append((n.attrib['text'] or n.attrib['content-desc'],b,n.attrib,up)); walk(n,b if b[3]>b[1] and n.attrib.get('clickable')=='true' else (up if b[3]<=b[1] else None),out)
 def nodes():
     for _ in range(6):
-        # Android 13 clips its report short of the bottom of the screen unless it's asked for every window.
-        every=API==33; x=adb('exec-out','uiautomator','dump',*(['--windows'] if every else []),'/dev/tty'); i=x.find('<?xml'); end='</displays>' if every else '</hierarchy>'
-        if i>=0 and end in x:
-            r=ET.fromstring(x[i:x.rfind(end)+len(end)]); return [(n.attrib['text'] or n.attrib['content-desc'],list(map(int,re.findall(r'-?\d+',n.attrib['bounds']))),n.attrib) for n in r.iter('node') if n.attrib.get('package')!='com.android.systemui']
+        x=adb('exec-out','uiautomator','dump','/dev/tty'); i=x.find('<?xml')
+        if i>=0:
+            out=[]; walk(ET.fromstring(x[i:x.rfind('</hierarchy>')+12]),None,out)
+            if API==33: # Android 13's tool gives no size to anything near the bottom, its own apps' buttons included. If the button around it is partly in view, aim just below that.
+                low=max((b[3] for _,b,_,_ in out),default=0); out=[(t,[up[0],low+15,up[2],size()[1]-140] if up and b[3]-b[1]<8 and low+20<size()[1]-140 else b,a,up) for t,b,a,up in out]
+            return [(t,b,a) for t,b,a,_ in out]
         time.sleep(.7)
     return []
 def texts(): return [t for t,_,_ in nodes() if t]
@@ -148,9 +154,11 @@ def duplicates():
     ok(bool(wait('8 files moved to trash',40)),'app reports 8 moved'); shot('moved'); t=trashed(); cam=sh('ls -a /data/media/0/DCIM/Camera').split(); made=[r.split('/')[-1] for r in e['files'] if r.startswith('DCIM/Camera/')]
     ok(len(t)==8 and all('dup' in r for r in t),f'the disk agrees: {len(t)} in the trash'); ok(not [n for n in made if n not in cam],f'all {len(made)} camera files still there, none of them trashed')
 def restore():
-    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash'); m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
-    if not m: return
-    xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); back1=wait('put back',30); ok(bool(back1),'one file put back'+('' if back1 else f': {texts()[:14]}')); where() if not back1 else None; ok(len(trashed())==7,f'the disk agrees: {len(trashed())} left in the trash'); back(); back()
+    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash')
+    for left in (7,6,5):
+        m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
+        if not m: return
+        xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash'); time.sleep(5.5)
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])
