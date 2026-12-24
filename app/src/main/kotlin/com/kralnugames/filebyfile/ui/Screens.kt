@@ -156,7 +156,7 @@ import com.kralnugames.filebyfile.data.*
     fun ask(kind: String, vararg p: String) {
         val act = ctx as android.app.Activity
         // Android stops showing its question after two refusals. Then the only honest route is the settings page, opened by the person.
-        if (prefs.getBoolean(kind, false) && p.none { act.shouldShowRequestPermissionRationale(it) } && p.none { it.endsWith("USER_SELECTED") && ctx.checkSelfPermission(it) == 0 }) ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+        if (prefs.getBoolean(kind, false) && p.none { act.shouldShowRequestPermissionRationale(it) } && p.none { it.endsWith("USER_SELECTED") && ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
         else { asking = kind; perm.launch(arrayOf(*p)) }
     }
     val new = Build.VERSION.SDK_INT >= 33; val old = "android.permission.READ_EXTERNAL_STORAGE"; val sel = if (Build.VERSION.SDK_INT >= 34) arrayOf("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") else emptyArray()

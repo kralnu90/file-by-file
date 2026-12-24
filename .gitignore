@@ -13,3 +13,4 @@ keystore.properties
 # Built apps go to GitHub Releases, not into git
 *.apk
 *.aab
+__pycache__/
