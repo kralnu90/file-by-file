@@ -98,7 +98,7 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
                 when (state) {
                     0 -> if (hit != null) { picked = if (picked == setOf(hit.tile.seq)) emptySet() else setOf(hit.tile.seq); m.sound.play(if (picked.isEmpty()) Fx.TAP else Fx.LIFT); buzz(HapticFeedbackConstants.VIRTUAL_KEY) } else picked = emptySet()
                     1 -> { val to = over; dragging = false; over = null; drag.value = Offset.Zero; if (to != null) nowSend(picked, to, moved) else picked = emptySet() }
-                    2 -> { val r = lasso; lasso = null; if (r != null) { picked = nowLays.filter { r.contains(it.centre) }.mapTo(HashSet()) { it.tile.seq }; if (picked.isNotEmpty()) m.sound.play(Fx.FAN) } }
+                    2 -> { val r = lasso?.inflate(18 * density.density); lasso = null; if (r != null) { picked = nowLays.filter { r.contains(it.centre) }.mapTo(HashSet()) { it.tile.seq }; if (picked.isNotEmpty()) m.sound.play(Fx.FAN) } }
                 }
             }
         }) {

@@ -14,9 +14,10 @@ def ok(c,m):
 def shot(n): N[0]+=1; (SHOTS/f'{N[0]:02}-{n}.png').write_bytes(adb('exec-out','screencap','-p',raw=True))
 def nodes():
     for _ in range(6):
-        x=adb('exec-out','uiautomator','dump','/dev/tty'); i=x.find('<?xml')
-        if i>=0:
-            r=ET.fromstring(x[i:x.rfind('</hierarchy>')+12]); return [(n.attrib['text'] or n.attrib['content-desc'],list(map(int,re.findall(r'-?\d+',n.attrib['bounds']))),n.attrib) for n in r.iter('node')]
+        # Android 13 clips its report short of the bottom of the screen unless it's asked for every window.
+        every=API==33; x=adb('exec-out','uiautomator','dump',*(['--windows'] if every else []),'/dev/tty'); i=x.find('<?xml'); end='</displays>' if every else '</hierarchy>'
+        if i>=0 and end in x:
+            r=ET.fromstring(x[i:x.rfind(end)+len(end)]); return [(n.attrib['text'] or n.attrib['content-desc'],list(map(int,re.findall(r'-?\d+',n.attrib['bounds']))),n.attrib) for n in r.iter('node') if n.attrib.get('package')!='com.android.systemui']
         time.sleep(.7)
     return []
 def texts(): return [t for t,_,_ in nodes() if t]
@@ -35,6 +36,7 @@ def tap(rx,secs=20):
     if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); where(); raise SystemExit(1)
     LAST[:]=[m[0],m[1]]; xy(mid(m[1])); return m[0]
 LAST=[]
+API=int(sh('getprop ro.build.version.sdk') or 0)
 def where():
     """What was in the way when a tap seems to have done nothing."""
     print('     last tap:',LAST,'screen',size()); w=sh('dumpsys window windows'); print('     windows:',' '.join(re.findall(r'Window #\d+ Window\{\S+ \S+ ([^}]+)\}',w))[:400]); print('     focus:',sh('dumpsys window | grep mCurrentFocus').strip()[:120])
@@ -54,7 +56,6 @@ def sql(q,db=None): db=db or media(); return sh(f'sqlite3 {db} "{q}"').strip()
 def mine(q): return sql(q,f'/data/data/{PKG}/databases/filebyfile.db')
 def app(): stop(); sh('am force-stop com.android.documentsui; am force-stop com.google.android.documentsui'); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); wait('Your phone is',20); time.sleep(.6)
 def stop(): sh(f'am force-stop {PKG}'); time.sleep(.4)
-API=int(sh('getprop ro.build.version.sdk') or 0)
 exp=lambda: json.loads((WORK/'expected.json').read_text())
 def cat(rel,f): 
     if rel.startswith('Download/'): return 'Downloads'
@@ -68,10 +69,19 @@ def setup():
     if 'ranchu' not in sh('getprop ro.hardware') and 'goldfish' not in sh('getprop ro.hardware'): raise SystemExit('Not an emulator. Stopping.')
     adb('root'); time.sleep(3); adb('wait-for-device'); stop(); adb('uninstall',PKG)
     sh('settings put global hide_error_dialogs 1; svc power stayon true; input keyevent 82; wm dismiss-keyguard; settings put system screen_off_timeout 1800000')
+    for _ in range(40):
+        if sh('touch /sdcard/ready && rm /sdcard/ready && echo yes',20).strip()=='yes': break
+        time.sleep(3)
     if not (WORK/'expected.json').exists(): subprocess.run([sys.executable,str(HERE/'make_files.py'),str(WORK)],check=True)
     sh('rm -rf /sdcard/DCIM/* /sdcard/Pictures/* /sdcard/Download/* /sdcard/Documents/* /sdcard/Movies/* /sdcard/Music/*')
     for d in ('DCIM','Pictures','Download','Documents','Movies','Music'): adb('push',str(WORK/d),'/sdcard/')
-    sh('content call --uri content://media --method scan_volume --arg external_primary'); backdate()
+    n=0
+    for _ in range(6): # a freshly started phone may not have its media service up yet
+        try: sh('content call --uri content://media --method scan_volume --arg external_primary',60); n=int(sql("select count(*) from files where media_type in (1,2,3) and _size>0") or 0)
+        except (subprocess.TimeoutExpired,ValueError): pass
+        if n>=80: break
+        time.sleep(8)
+    ok(n>=80,f'Android has listed the test files: {n}'); backdate()
     ok('Success' in adb('install','-r',APK),f'installs on API {API}')
 def backdate():
     """Files copied in just now all count as added today. Give them the dates they pretend to have, and mark the favourites."""
@@ -140,7 +150,7 @@ def duplicates():
 def restore():
     app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash'); m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
     if not m: return
-    xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); ok(bool(wait('put back',30)),'one file put back'); ok(len(trashed())==7,f'the disk agrees: {len(trashed())} left in the trash'); back(); back()
+    xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); back1=wait('put back',30); ok(bool(back1),'one file put back'+('' if back1 else f': {texts()[:14]}')); where() if not back1 else None; ok(len(trashed())==7,f'the disk agrees: {len(trashed())} left in the trash'); back(); back()
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])
@@ -151,9 +161,9 @@ def pick(t):
 def meter(): return int(re.search(r'(\d+)%',wait('^Floor tidy')[0])[1])
 def decided(): return mine("select count(*) from decision where session=(select max(id) from session)")
 def quick():
-    app(); tap('Quick Tidy'); time.sleep(3); t=tiles(); shot('floor'); ok(45<=len(t)<=50,f'{len(t)} tiles on the floor'); ok(not any('IMG_fav' in a or 'IMG_new' in a for a,_ in t),'no favourites and nothing recent among them')
+    app(); tap('Quick Tidy'); time.sleep(3); t=tiles(); shot('floor'); low=45 if not trashed() else 35; ok(low<=len(t)<=50,f'{len(t)} tiles on the floor'); ok(not any('IMG_fav' in a or 'IMG_new' in a for a,_ in t),'no favourites and nothing recent among them')
     a=pick([x for x in t if not x[0].startswith('Stack')]); xy(mid(a[1])); ok(bool(wait('^Look$',10)),'tap lifts '+a[0][:40]); shot('floor-picked'); xy(pile('Keep')); time.sleep(1.5); ok(len(tiles())==len(t)-1 and decided()=='1','tap, tap: kept')
-    t=tiles(); a=pick([x for x in t if not x[0].startswith('Stack')]); p,q=mid(a[1]),pile('Bin'); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 900'); time.sleep(1.5); ok(len(tiles())==len(t)-1 and decided()=='2','dragged to the bin'); ok('1 ·' in wait('^Bin pile,')[0],'bin counter: '+wait('^Bin pile,')[0]); shot('floor-binned')
+    t=tiles(); a=pick([x for x in t if not x[0].startswith('Stack')]); p,q=mid(a[1]),pile('Bin'); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 900'); time.sleep(1.5); did=len(tiles())==len(t)-1 and decided()=='2'; ok(did,'dragged to the bin'+('' if did else f': from {p} to {q}, picked {a[0][:30]}, now {[x for x in texts() if not re.search(TILE,x)][:16]}')); ok('1 ·' in wait('^Bin pile,')[0],'bin counter: '+wait('^Bin pile,')[0]); shot('floor-binned')
     xy(mid(wait('^Undo$')[1])); time.sleep(1.5); ok(len(tiles())==len(t) and decided()=='1','undo brings it back')
     w,h=size(); b=wait('^Floor tidy')[1]; y=int(h*.47); before=int(decided()); sh(f'input swipe 110 {int(h*.21)} {w-110} {y} 900'); time.sleep(1.2); m=wait('picked up|^Look$',8); shot('floor-patch'); ok(bool(m),'patch: '+(m[0] if m else 'nothing')); 
     if m: xy(pile('Later')); time.sleep(2); ok(int(decided())>before,f'patch to Later: {int(decided())-before} files')
@@ -214,7 +224,8 @@ def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
     for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
 def health():
-    log=adb('logcat','-d'); ok('FATAL EXCEPTION' not in log or PKG not in log.split('FATAL EXCEPTION',1)[1][:600],'no crashes'); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
+    log=adb('logcat','-d'); bad=[c for c in log.split('FATAL EXCEPTION')[1:]]; ours=[c for c in bad if f'Process: {PKG},' in c[:400]]; ok(not ours,'no crashes'); print(''.join('     crash: '+l[l.find('AndroidRuntime:')+15:][:230]+'\n' for c in bad for l in c.splitlines()[:26] if 'AndroidRuntime' in l),end='')
+    print('     killed or died:',[l[-170:] for l in log.splitlines() if re.search(r'(Process|Killing).*'+re.escape(PKG)+r'.*(died|dep|anr|crash)|ANR in',l)][:6]); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
 ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,crowd,health]
 if __name__=='__main__':
