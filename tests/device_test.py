@@ -176,7 +176,8 @@ def restore():
         m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
         if not m: return
         xy(mid(m[0][1])); tap('^Put 1 back$'); tap('(?i)^(allow|restore|move out of trash)$',40); got=wait('put back',30); ok(bool(got),'one file put back'+('' if got else f': {texts()[:14]}')); n=len(trashed()); ok(n==left,f'the disk agrees: {n} left in the trash')
-        if n!=left: print('     on disk:',trashed(),'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x]); time.sleep(5.5)
+        if n!=left: print('     on disk:',trashed(),'| app says:',[x for x in texts() if 'back' in x or 'confirm' in x])
+        time.sleep(5.5) # until the message has gone, so the next one can't be mistaken for it
 TILE=r'^(Photo|Video|Huge video|Screenshot|Audio|Document), |^Stack of'
 def tiles(): return [(t,b) for t,b,_ in nodes() if t and re.search(TILE,t)]
 def pile(n): return mid(wait(f'^{n} pile')[1])
