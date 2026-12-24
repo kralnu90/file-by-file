@@ -1,6 +1,6 @@
 # NOTES: handover
 
-**Status:** v0.2.0, second build (adds apps). Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
+**Status:** v0.3.0, third build. Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
 
 ## Who worked on it
 - Kris: ideas, design, testing
@@ -24,6 +24,7 @@ A bug here deletes family photos. So:
 - `core/Apps.kt`: `AppGate` decides what may be offered (never a system app, never this one) and is the only thing that can make an `UninstallPlan`. `data/Apps.kt` lists apps and builds Android's uninstall request from a plan, nothing else.
 - Uninstalling has no trash and takes the app's data, so it has its own warning and tick box, then Android asks about each app. Saying no stops the run. An app is only called gone once Android no longer has it.
 - `REQUEST_DELETE_PACKAGES` lets us ask. `PACKAGE_USAGE_STATS` (Usage access) is optional and gives full sizes and last opened; without it, sizes say "at least". `<queries>` lists launcher apps, keyboards, widgets and wallpapers instead of asking for `QUERY_ALL_PACKAGES`, which Google restricts. Apps with none of those aren't listed.
+- With Usage access, `Apps.measure` also gets Android's totals for all apps and all shared files, and `Breakdown.unseen` splits the "not visible" share with them. Sizes only: it can't say which files.
 - Nothing about apps is saved. App caches can't be cleared by another app, so Info opens Android's own page.
 
 ## How it works
@@ -50,12 +51,12 @@ A bug here deletes family photos. So:
 ## Tests
 - `:core:test`: the maths and the safety gate.
 - `:app:testDebugUnitTest`: draws every screen with made-up files on a normal phone, a tiny one with large text, and a short wide window. Look at `app/build/pictures` after changing any layout. It caught the room not being drawn at all while every behaviour test passed.
-- `tests/device_test.py`: plays the app on Android 11, 13, 14 and 16 emulators with throwaway files and checks the answers against the disk. One run uses the shrunken release build.
+- `tests/device_test.py`: plays the app on Android 11 to 16 emulators with throwaway files and checks the answers against the disk. One run uses the shrunken release build.
 - Never edit Android's media database on Android 16, even with Android stopped: its media service dies of disk errors. The test turns the clock back while copying files instead.
 - Emulators draw in software, so they say nothing about smoothness. That needs a real phone.
 - Test builds from different machines are signed with different throwaway keys, so uninstall one before installing the next.
 
 ## Releasing
 1. Bump `versionNameNow` and `versionCode` in `app/build.gradle.kts`, and add a What's New line in `ui/Screens.kt`.
-2. Push. GitHub runs everything, including `tests/device_test.py` on four Android versions.
+2. Push. GitHub runs everything, including `tests/device_test.py` on every Android version from 11 to 16.
 3. Signed builds need the key: [docs/SIGNING.md](docs/SIGNING.md).

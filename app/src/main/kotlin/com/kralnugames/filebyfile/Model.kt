@@ -61,6 +61,7 @@ class Model(private val app: Application) {
     /** Null until first looked at. Never holds system apps. */
     var apps by mutableStateOf<List<AppItem>?>(null); private set
     var canMeasure by mutableStateOf(false); private set
+    var measured by mutableStateOf<Measured?>(null); private set
     var appReport by mutableStateOf<AppReport?>(null)
     internal var installed = Apps(app)
     val befores = HashMap<Long, String>()
@@ -244,7 +245,7 @@ class Model(private val app: Application) {
     }
 
     // ---- apps ----
-    fun refreshApps() { scope.launch { val (can, l) = withContext(Dispatchers.IO) { installed.canMeasure() to AppGate.offered(installed.list(), app.packageName) }; canMeasure = can; apps = l } }
+    fun refreshApps() { scope.launch { val (can, l, all) = withContext(Dispatchers.IO) { val l = AppGate.offered(installed.list(), app.packageName); Triple(installed.canMeasure(), l, installed.measure(l)) }; canMeasure = can; apps = l; measured = all } }
     /** Asks Android about one app at a time, checks each has really gone, and stops at the first one that hasn't. */
     fun uninstall(ticked: List<AppItem>, understood: Boolean) {
         if (busy != null || trashJob?.isActive == true) return

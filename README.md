@@ -8,7 +8,7 @@ A real phone-cleaning app with a game's manners, by [Kralnu Games](https://kraln
 - No internet permission, no accounts, no ads, no tracking.
 - Android 11 or newer. Sibling to [Brick by Brick](https://github.com/kralnu90/brick-by-brick).
 
-Status: v0.2.0, a personal build for testing. Not on the Play Store and not announced.
+Status: v0.3.0, a personal build for testing. Not on the Play Store and not announced.
 
 ## Building it
 

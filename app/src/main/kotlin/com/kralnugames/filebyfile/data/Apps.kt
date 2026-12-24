@@ -34,6 +34,12 @@ open class Apps(private val ctx: Context) {
                 if (stats != null) stats.appBytes + stats.dataBytes else apk, stats != null, opened?.get(a.packageName)?.lastTimeUsed?.takeIf { it > DAY_MS })
         }
     }
+    /** Android's totals for all apps and all shared files, or null if it won't say. [yours] is what's already been listed. */
+    open fun measure(yours: List<AppItem>): Measured? = if (!canMeasure() || yours.any { !it.exact }) null else try {
+        val s = ctx.getSystemService(StorageStatsManager::class.java); val main = android.os.storage.StorageManager.UUID_DEFAULT; val me = Process.myUserHandle()
+        val apps = s.queryStatsForUser(main, me); val files = s.queryExternalStatsForUser(main, me)
+        Measured(yours.sumOf { it.size }, apps.appBytes + apps.dataBytes, files.totalBytes - files.appBytes)   // apps' own folders in shared storage are counted with the apps
+    } catch (e: Exception) { null }
     private fun from(pkg: String): String = try {
         when (val i = pm.getInstallSourceInfo(pkg).installingPackageName) { null -> "not from a shop"; "com.android.vending" -> "from the Play Store"
             else -> try { "from ${pm.getApplicationInfo(i, 0).loadLabel(pm)}" } catch (e: PackageManager.NameNotFoundException) { "not from the Play Store" } }

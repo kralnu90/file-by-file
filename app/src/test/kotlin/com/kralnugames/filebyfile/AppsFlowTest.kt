@@ -16,6 +16,7 @@ import org.robolectric.annotation.Config
 class PretendApps(ctx: Context, val on: MutableList<AppItem>, var measure: Boolean = true) : Apps(ctx) {
     override fun canMeasure() = measure
     override fun list() = on.map { if (measure) it else it.copy(exact = false, lastOpened = null) }
+    override fun measure(yours: List<AppItem>) = if (measure) Measured(yours.sumOf { it.size }, 31 * GB, 24 * GB) else null
     override fun isInstalled(pkg: String) = on.any { it.pkg == pkg }
 }
 

@@ -288,6 +288,21 @@ def apps():
     ok(bool(wait('^2 apps uninstalled$',30)),'reports two uninstalled'); shot('apps-done'); ok(start-have()=={'package:com.example.sparegame','package:com.example.oldtorch'},f'Android agrees, and nothing else changed: {start-have()}'); tap('^OK$')
     sh(f'appops set {PKG} GET_USAGE_STATS allow'); app(); tap('^Apps$'); wait('Keep Me'); time.sleep(1.5); x=' | '.join(texts()); shot('apps-usage-access'); ok('Usage access' not in x and 'at least' not in x and 'of used space' in x,'full sizes with usage access: '+x[:200])
     tap('^Info$'); time.sleep(2); ok(bool(wait('Keep Me')) and not wait('^Your apps$',1),"Info opens Android's page for it"); shot('android-app-page')
+def unseen():
+    """With usage access, a file the app can't see must still turn up in the totals, at about the right size."""
+    sh(f'appops set {PKG} GET_USAGE_STATS allow'); names=('Apps you installed',"Other apps, mostly the phone's own","Files it can't see",'Android itself and the rest')
+    def read():
+        app(); tap('^Space$'); time.sleep(2); got={}
+        for _ in range(9):
+            x=texts()
+            for i,t in enumerate(x):
+                if t in names+('Not visible to File by File',) and i+2<len(x): v,u=x[i+2].split(' ')[:2]; got[t]=float(v)*{'bytes':1e-6,'KB':1e-3,'MB':1,'GB':1e3}[u]
+            if len(got)==5: break
+            scroll()
+        return got
+    a=read(); shot('unseen-before'); ok(len(a)==5,f'shows what the unseen part is made of: {a}'); whole=a.pop('Not visible to File by File',0); ok(abs(sum(a.values())-whole)<whole*.02+1,f'the parts add up: {sum(a.values()):.0f} of {whole:.0f} MB')
+    sh('mkdir -p /sdcard/Download; dd if=/dev/urandom of=/sdcard/Download/plans.zip bs=1048576 count=400; sync',170); time.sleep(4); b=read(); shot('unseen-after'); d=b.get(names[2],0)-a.get(names[2],0)
+    ok(380<d<460,f'a 419 MB zip it cannot see shows up as {d:.0f} MB more'); ok(mine("select count(*) from file where name='plans.zip'")=='0','without claiming to have seen the file itself'); sh('rm /sdcard/Download/plans.zip')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
     for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
@@ -295,7 +310,7 @@ def health():
     log=adb('logcat','-d'); bad=[c for c in log.split('FATAL EXCEPTION')[1:]]; ours=[c for c in bad if f'Process: {PKG},' in c[:400]]; ok(not ours,'no crashes'); print(''.join('     crash: '+l[l.find('AndroidRuntime:')+15:][:230]+'\n' for c in bad for l in c.splitlines()[:26] if 'AndroidRuntime' in l),end='')
     print('     killed or died:',[l[-170:] for l in log.splitlines() if re.search(r'(Process|Killing).*'+re.escape(PKG)+r'.*(died|dep|anr|crash)|ANR in',l)][:6]); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,crowd,health]
+ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,unseen,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:

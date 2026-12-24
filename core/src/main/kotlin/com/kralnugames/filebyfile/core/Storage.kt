@@ -5,6 +5,10 @@ data class StorageTotals(val total: Long, val free: Long) { val used: Long get()
 /** One line of a breakdown. [category] is null for "not visible to File by File". */
 data class Share(val label: String, val size: Long, val count: Int, val tenths: Int, val category: Category? = null)
 
+/** Android's own totals, in bytes, which it only gives with Usage access. [shared] is every file in the phone's shared folders, seen or not. */
+data class Measured(val yourApps: Long, val allApps: Long, val shared: Long)
+enum class Unseen(val label: String) { YOUR_APPS("Apps you installed"), OTHER_APPS("Other apps, mostly the phone's own"), FILES("Files it can't see"), ANDROID("Android itself and the rest") }
+
 object Breakdown {
     const val NOT_VISIBLE = "Not visible to File by File"
 
@@ -17,6 +21,13 @@ object Breakdown {
         val t = Fmt.shares(rows.map { r -> r.second.sumOf { it.size } } + hidden)
         return rows.mapIndexed { i, r -> Share(r.first, r.second.sumOf { it.size }, r.second.size, t[i], r.third) } +
             Share(NOT_VISIBLE, hidden, 0, t.last())
+    }
+
+    /** What the "not visible" share is made of. Always adds up to exactly that share, with whatever can't be named counted as the rest. */
+    fun unseen(files: List<FileItem>, totals: StorageTotals, m: Measured): List<Pair<Unseen, Long>> {
+        val seen = files.sumOf { it.size }; var left = (totals.used - seen).coerceAtLeast(0)
+        fun take(n: Long) = n.coerceIn(0, left).also { left -= it }
+        return listOf(Unseen.YOUR_APPS to take(m.yourApps), Unseen.OTHER_APPS to take(m.allApps - m.yourApps), Unseen.FILES to take(m.shared - seen)) + (Unseen.ANDROID to left)
     }
 
     /** Friendly folder name: the places people know, otherwise the first two levels. */

@@ -24,12 +24,20 @@ import kotlinx.coroutines.withContext
 private const val QUIET = 0xFF5B4660
 private const val WARN = 0xFFA02A42
 
+private fun appPage(pkg: String) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+private fun Model.openPage(ctx: android.content.Context, vararg i: Intent) { for (x in i) try { ctx.startActivity(x); return } catch (e: Exception) { }; message = "This phone won't open that page from here." }
+
+/** Asks for Usage access by explaining it first. The person flips the switch themselves, in Android's settings. */
+@Composable fun UsageCard(title: String, why: String) { val m = LocalModel.current; val ctx = LocalContext.current
+    Card(fill = SUN) { T(title, 20); T("Android keeps that behind a switch called Usage access. $why It stays on this phone. Everything else works without it.", 16)
+        Btn("Open that setting", "eye", Modifier.fillMaxWidth()) { m.openPage(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        if (android.os.Build.VERSION.SDK_INT >= 33) { T("If Android says it's a restricted setting, open File by File's page, tap the three dots, choose \"Allow restricted settings\", then try again.", 15); Btn("File by File's page", "gear", Modifier.fillMaxWidth(), size = 16) { m.openPage(ctx, appPage(ctx.packageName)) } } } }
+
 /** Apps the person installed, never the system's. Uninstalling has no trash, so it gets its own warning and its own tick box. */
 @Composable fun AppsScreen() {
     val m = LocalModel.current; val ctx = LocalContext.current; val all = m.apps; LaunchedEffect(Unit) { m.refreshApps() }
     var ticks by remember { mutableStateOf(emptySet<String>()) }; var by by remember { mutableStateOf(AppSort.BIGGEST) }; var asking by remember { mutableStateOf(false) }
     val list = remember(all, by) { AppGate.sorted(all.orEmpty(), by) }; val sel = list.filter { it.pkg in ticks }; val used = m.totals.used
-    fun open(vararg i: Intent) { for (x in i) try { ctx.startActivity(x); return } catch (e: Exception) { }; m.message = "This phone won't open that page from here." }
     fun size(l: List<AppItem>) = (if (l.all { it.exact }) "" else "at least ") + Fmt.size(l.sumOf { it.size })
     Page("Your apps", scroll = false, foot = if (list.isEmpty()) null else ({
         T(if (sel.isEmpty()) "Tick any you don't want" else "${Fmt.count(sel.size, "app")} · ${size(sel)}", 17)
@@ -38,9 +46,7 @@ private const val WARN = 0xFFA02A42
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             item("top") { Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 T(if (all == null) "Looking…" else if (all.isEmpty()) "No apps of your own here. Only the ones that belong to the phone." else "${Fmt.count(all.size, "app")} you installed, ${size(all)}${if (all.all { it.exact }) ", ${Fmt.pct(all.sumOf { it.size }, used)} of used space" else ""}. Apps that came with the phone aren't shown.", 17)
-                if (!m.canMeasure) Card(fill = SUN) { T("Want full sizes and \"last opened\"?", 20)
-                    T("Android keeps those behind a switch called Usage access. It would let File by File see how much space each app takes and when you last opened it, and nothing inside them. It stays on this phone. Everything here works without it.", 16)
-                    Btn("Open that setting", "eye", Modifier.fillMaxWidth()) { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
+                if (!m.canMeasure) UsageCard("Want full sizes and \"last opened\"?", "It would let File by File see how much space each app takes and when you last opened it, and nothing inside them.")
                 if (list.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { AppSort.entries.filter { it != AppSort.UNUSED || m.canMeasure }.forEach { s -> Btn(s.label, modifier = Modifier.weight(1f).semantics { selected = s == by }, fill = if (s == by) LEAF else CREAM, size = 14) { by = s } } }
             } }
             items(list, { it.pkg }) { a -> val on = a.pkg in ticks
@@ -51,7 +57,7 @@ private const val WARN = 0xFFA02A42
                         Column(Modifier.weight(1f)) { T(a.label, 18, lines = 2); T((if (a.exact) "" else "at least ") + Fmt.size(a.size) + if (a.exact) " · ${Fmt.pct(a.size, used)} of used" else "", 15, QUIET)
                             T(if (m.canMeasure) (if (a.lastOpened == null) "No record of opening it" else "Opened ${ago(a.lastOpened!!)}") else "Installed ${ago(a.installed)}", 15, QUIET); if (a.from.isNotEmpty()) T(a.from.replaceFirstChar(Char::uppercase), 14, QUIET) }
                     }
-                    Btn("Info", size = 14, say = "Android's page for ${a.label}") { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.pkg, null))) }
+                    Btn("Info", size = 14, say = "Android's page for ${a.label}") { m.openPage(ctx, appPage(a.pkg)) }
                 } }
             item("end") { T("Info opens Android's own page for an app, where you can clear its cache without losing the app. Some extras with no icon of their own may not be listed.", 15, QUIET) }
         }

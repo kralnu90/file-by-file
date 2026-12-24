@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val versionNameNow = "0.2.0"
+val versionNameNow = "0.3.0"
 
 android {
     namespace = "com.kralnugames.filebyfile"
@@ -13,7 +13,7 @@ android {
         applicationId = "com.kralnugames.filebyfile"
         minSdk = 30 // Android 11: the first version with a real system trash
         targetSdk = 36
-        versionCode = 2
+        versionCode = 3
         versionName = versionNameNow
     }
     // The release key never lives in the repo. It comes from the build machine's environment; see docs/SIGNING.md.
