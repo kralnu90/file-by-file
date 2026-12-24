@@ -45,6 +45,7 @@ A bug here deletes family photos. So:
 - `:core:test`: the maths and the safety gate.
 - `:app:testDebugUnitTest`: draws every screen with made-up files on a normal phone, a tiny one with large text, and a short wide window. Look at `app/build/pictures` after changing any layout. It caught the room not being drawn at all while every behaviour test passed.
 - `tests/device_test.py`: plays the app on Android 11, 13, 14 and 16 emulators with throwaway files and checks the answers against the disk. One run uses the shrunken release build.
+- Never edit Android's media database on Android 16, even with Android stopped: its media service dies of disk errors. The test turns the clock back while copying files instead.
 - Emulators draw in software, so they say nothing about smoothness. That needs a real phone.
 - Test builds from different machines are signed with different throwaway keys, so uninstall one before installing the next.
 
