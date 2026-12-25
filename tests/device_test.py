@@ -339,14 +339,15 @@ def measure(name):
     if not tiles(): # the last measuring cleared that floor and was shut on its end page, so that's where it carries on. Anything else is a fault.
         x=texts(); ok('All clear!' in x and mine("select count(*) from tile t join session s on s.id=t.session where s.mode=0 and s.ended is null and not exists (select 1 from decision d where instr(t.ids,d.id)>0)")=='0',f'an empty floor only because it was all tidied: {x[:6]}'); scroll(); tap('^Home$'); time.sleep(1); tap('^Quick Tidy$'); time.sleep(4)
     shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
-    if last('^Start$'): ltap('^Start$')
+    if last('^Start$'): ltap('^Include the last'); shot('crowd-big-start'); ltap('^Start$') # the crowd arrived today, so without this Big Mess would leave it out
     time.sleep(5)
     for _ in range(12): # the first wave is only the few duplicates, so clear it to reach a full floor
         if len(tiles())>=20: break
+        if last('^All clear!$'): break
         swipe((90,int(h*.21)),(w-90,int(h*.80)),700); time.sleep(1)
         if wait('picked up|^Look$',3): xy(pile('Keep')); time.sleep(1.6)
         if wait('^Keep going$',2): tap('^Keep going$'); time.sleep(2)
-    shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
+    k=int(mine('select count(*) from tile')); ok(k>6000,f'Big Mess holds {k} tiles'); shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
     print(f'  == {name}'); pc=lambda l,p: sorted(l)[min(len(l)-1,int(len(l)*p))]
     for n,f in got.items():
         if not f: print(f'     {n}: no frames recorded'); continue
