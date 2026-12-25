@@ -345,7 +345,11 @@ def measure(name):
     elif len(tiles())<30: # mostly tidied by the last measuring, so start a fresh one of the same size
         tap('^Menu$'); tap('^Finish'); time.sleep(3); scroll(); tap('^Home$'); time.sleep(1); tap('^Quick Tidy$'); time.sleep(4)
     shot('crowd-floor'); floor('Quick Tidy'); app(); listed_(); tap('Big Mess'); time.sleep(1)
-    if last('^Start$'): ltap('^Include the last'); shot('crowd-big-start'); ltap('^Start$') # the crowd arrived today, so without this Big Mess would leave it out
+    if last('^Start$'):
+        for _ in range(5): # a tap while the sheet is still opening goes nowhere
+            if any(x.get('checked')=='true' for _,_,x in nodes()): break
+            ltap('^Include the last'); time.sleep(1.5)
+        ok(any(x.get('checked')=='true' for _,_,x in nodes()),'new files are included'); shot('crowd-big-start'); ltap('^Start$') # the crowd arrived today, so without this Big Mess would leave it out
     time.sleep(5)
     for _ in range(12): # the first wave is only the few duplicates, so clear it to reach a full floor
         if len(tiles())>=20: break
