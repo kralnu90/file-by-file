@@ -12,16 +12,18 @@ enum class Fx { TAP, LIFT, KEEP, THUNK, LATER, FAN, UNDO, WAVE, DONE }
 class Sound(ctx: Context) {
     private val pool = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
     private val ids = java.util.concurrent.ConcurrentHashMap<Fx, Int>()
-    @Volatile var on = true
+    /** 0 is off, 3 is loud. */
+    @Volatile var volume = 2
     init {
         Thread({ try {
             val dir = File(ctx.cacheDir, "fx-1").apply { mkdirs() }
             for (fx in Fx.entries) { val f = File(dir, "$fx.wav"); if (!f.exists()) f.writeBytes(wav(synth(fx))); ids[fx] = pool.load(f.path, 1) }
         } catch (e: java.io.IOException) { /* no room for a few KB of sound: the app is fully usable muted */ } }, "sounds").start()
     }
-    fun play(fx: Fx, rate: Float = 1f) { if (on) ids[fx]?.let { pool.play(it, .7f, .7f, 1, 0, rate) } }
+    fun play(fx: Fx, rate: Float = 1f) { val v = LOUD[volume.coerceIn(0, 3)]; if (v > 0) ids[fx]?.let { pool.play(it, v, v, 1, 0, rate) } }
 
     companion object {
+        private val LOUD = floatArrayOf(0f, .3f, .7f, 1f)
         private const val HZ = 22050
         private class Mix(secs: Double) {
             val s = DoubleArray((secs * HZ).toInt()); private val rnd = java.util.Random(5)

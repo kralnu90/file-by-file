@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val versionNameNow = "0.3.0"
+val versionNameNow = "0.4.0"
 
 android {
     namespace = "com.kralnugames.filebyfile"
@@ -13,7 +13,7 @@ android {
         applicationId = "com.kralnugames.filebyfile"
         minSdk = 30 // Android 11: the first version with a real system trash
         targetSdk = 36
-        versionCode = 3
+        versionCode = 4
         versionName = versionNameNow
     }
     // The release key never lives in the repo. It comes from the build machine's environment; see docs/SIGNING.md.
@@ -25,6 +25,8 @@ android {
         release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")); signingConfig = signingConfigs.findByName("release") }
         // Separate name, so a test build can sit beside the real one and never blocks its updates.
         debug { applicationIdSuffix = ".test"; versionNameSuffix = "-test" }
+        // What goes on a phone for a try-out. Android runs debug builds much slower, so this is built like the real one, but keeps the test name and key.
+        create("playtest") { initWith(getByName("release")); applicationIdSuffix = ".test"; versionNameSuffix = "-test"; signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

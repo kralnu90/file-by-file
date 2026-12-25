@@ -86,17 +86,19 @@ fun DrawScope.frame(col: Long, w: Float) { drawRect(c(col), size = Size(size.wid
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { options.forEach { (v, l) -> Btn(l, modifier = Modifier.weight(1f).semantics { selected = v == now }, fill = if (v == now) LEAF else CREAM, size = 16) { set(v) } } } }
 
 /** A real picture of the file, or its floor artwork if it hasn't got one. */
-@Composable fun Thumb(f: FileItem, modifier: Modifier = Modifier, px: Int = 256, fit: Boolean = false) {
+@Composable fun Thumb(f: FileItem, modifier: Modifier = Modifier, px: Int = 256, fit: Boolean = false, behind: Long = 0xFFD9C7E8) {
     val m = LocalModel.current; val img by produceState(m.thumbs.cached(f, px), f.stamp, px) { if (value == null) value = m.thumbs.get(f, px) }
-    Box(modifier.background(c(0xFFD9C7E8)), Alignment.Center) { val i = img; if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop) else Pic(Art.tile(f.look(), 28, false, f.ext()).px, null, 1.6.dp) }
+    Box(modifier.background(c(behind)), Alignment.Center) { val i = img; if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop) else Pic(Art.tile(f.look(), 28, false, f.ext()).px, null, 1.6.dp) }
 }
 
 /** Sizes with their share of used space, the way the whole app says it. */
 fun sizeLine(n: Int, size: Long, used: Long) = "${Fmt.count(n)} · ${Fmt.size(size)} · ${Fmt.pct(size, used)} of used space"
 fun ago(t: Long, now: Long = System.currentTimeMillis()): String { val d = (now - t) / DAY_MS; val min = (now - t) / 60_000; return when { t <= 0 -> "never"; min < 1 -> "just now"; min < 60 -> Fmt.count(min.toInt(), "minute") + " ago"; d < 1 -> Fmt.count((min / 60).toInt(), "hour") + " ago"; d < 60 -> Fmt.count(d.toInt(), "day") + " ago"; d < 730 -> "${Math.round(d / 30.4)} months ago"; else -> Fmt.count((d / 365).toInt(), "year") + " ago" } }
-fun day(t: Long): String = if (t <= 0) "unknown" else java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(t))
+/** Making a date formatter is slow, and a page of files needs dozens of dates, so keep one. Only used while drawing, so only on one thread. */
+private var dates: Pair<java.util.Locale, java.text.DateFormat>? = null
+fun day(t: Long): String { if (t <= 0) return "unknown"; val l = java.util.Locale.getDefault(); val d = dates?.takeIf { it.first == l } ?: (l to java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, l)).also { dates = it }; return d.second.format(java.util.Date(t)) }
 
-enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, APPS, MORE, HOW, NEWS, CREDITS, PRIVACY }
+enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, APPS, MORE, HOW, NEWS, CREDITS, PRIVACY, ABOUT }
 class Nav { private val stack = mutableStateListOf(Route.HOME); var arg by mutableStateOf(""); val now get() = stack.last(); val deep get() = stack.size > 1
     fun go(r: Route, a: String = arg) { arg = a; stack.remove(r); stack += r }
     fun back() { if (deep) stack.removeAt(stack.lastIndex) }

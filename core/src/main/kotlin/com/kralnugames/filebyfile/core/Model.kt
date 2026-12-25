@@ -61,7 +61,7 @@ data class FileItem(
     val lastTouched: Long get() = maxOf(modified, added, taken ?: 0)
     val pixels: Long get() = width.toLong() * height
     /** Changes if the file's place or contents change. Decisions are only honoured while this still matches. */
-    val stamp: String get() = "${key ?: id}|$size|$modified"
+    val stamp: String = "${key ?: id}|$size|$modified"
     val isBoulder: Boolean get() = type == FileType.VIDEO && size >= 500 * MB
 
     fun inFolder(top: String) = folder.equals(top, true) || folder.startsWith("$top/", true)
@@ -111,5 +111,7 @@ class Library(
     fun isUndecided(f: FileItem): Boolean { val d = decisions[f.id] ?: return true; return d.pile == Pile.LATER && d.session != session }
     /** May this file be put in front of the player to sort? */
     fun isSortable(f: FileItem, includeRecent: Boolean = false) = !isProtected(f) && isUndecided(f) && (includeRecent || !isRecent(f))
+    /** How many are binned and how big they are, without going through every file. */
+    val binned: Pair<Int, Long> by lazy { var n = 0; var size = 0L; for ((id, d) in this.decisions) if (d.pile == Pile.BIN) { n++; size += byId.getValue(id).size }; n to size }
     val bin: List<FileItem> by lazy { files.filter { this.decisions[it.id]?.pile == Pile.BIN } }
 }

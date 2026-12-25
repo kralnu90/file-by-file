@@ -50,6 +50,11 @@ for i in range(6): put(f'{dl}meme_{i}.jpg',jpg(photo(700+i,800,600)),200+i*50)
 put(f'{dl}empty.jpg',b'',220)
 for i in range(4): put(f'Documents/Bills/bill_{i}.pdf',b'%PDF-1.4\n'+blob(90_000+i*1000),300+i)
 put('Documents/Bills/bill_0_copy.pdf',(out/'Documents/Bills/bill_0.pdf').read_bytes(),290); put('Documents/Bills/scan.jpg',jpg(photo(800)),310)
+# files that really open, for the full-screen preview: a 12-megapixel photo, a 12-second video with a counter and a tone, a 3-page PDF and some text
+import io; put(f'{dl}wide_view.jpg',jpg(photo(900).resize((4000,3000),Image.BICUBIC)),260); put(f'{dl}clip.mp4',(pathlib.Path(__file__).parent/'clip.mp4').read_bytes(),261)
+def page(n): im=Image.new('RGB',(1240,1754),'white'); d=ImageDraw.Draw(im); d.rectangle([80,80,1160,220],fill=(90,60,160)); d.text((120,120),f'PAGE {n}',fill='white',font_size=80); [d.text((90,280+i*52),f'Line {i+1} of page {n}: a made-up document for testing.',fill='black',font_size=34) for i in range(26)]; return im
+b=io.BytesIO(); page(1).save(b,'PDF',save_all=True,append_images=[page(2),page(3)],resolution=150); put(f'{dl}guide.pdf',b.getvalue(),262)
+put(f'{dl}notes.txt','\n'.join(['Shopping for the test party']+[f'{i}. Item number {i}' for i in range(1,80)]).encode(),263)
 base=jpg(photo(999,160,120))
 for i in range(extra): put(f'DCIM/Bulk/B{i:05}.jpg',base+i.to_bytes(4,'big')*(1+i%50),40+i%900)
 (out/'expected.json').write_text(json.dumps(exp)); print(len(exp['files']),'files,',sum(f['size'] for f in exp['files'].values()),'bytes')

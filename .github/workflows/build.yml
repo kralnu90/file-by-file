@@ -27,31 +27,36 @@ jobs:
         run: "! git ls-files | grep -iE '\\.(jks|keystore|p12|apk|aab)$|keystore\\.properties'"
       - uses: gradle/actions/setup-gradle@v4
       - name: Test build
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assemblePlaytest
       - name: No internet permission has crept in
         run: |
-          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump permissions app/build/outputs/apk/debug/app-debug.apk | tee perms.txt
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump permissions app/build/outputs/apk/playtest/app-playtest.apk | tee perms.txt
           # Only these. All-files access was approved by Kris after v0.2.0; anything new needs asking about first.
           ok='READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|READ_MEDIA_AUDIO|READ_MEDIA_VISUAL_USER_SELECTED|READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|REQUEST_DELETE_PACKAGES|PACKAGE_USAGE_STATS'
           grep '^uses-permission' perms.txt | grep -vE "'(android\.permission\.($ok)|com\.kralnugames\.filebyfile(\.test)?\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" && exit 1 || echo 'Nothing unexpected.'
+      - name: The last version, as it was sent out, to compare speed with and update from
+        run: |
+          git fetch -q --depth 1 origin c2ffd96514f3063a5d97c2a194f940a5ffe6edc1; git worktree add -q ../last c2ffd96514f3063a5d97c2a194f940a5ffe6edc1
+          mkdir -p check; (cd ../last && ./gradlew :app:assembleDebug); cp ../last/app/build/outputs/apk/debug/app-debug.apk check/last.apk
+          ./gradlew :app:assembleDebug; cp app/build/outputs/apk/debug/app-debug.apk check/debug.apk
       - name: Signed build
         env:
           KEY: ${{ secrets.FBF_KEYSTORE_BASE64 }}
           FBF_KEYSTORE_PASSWORD: ${{ secrets.FBF_KEYSTORE_PASSWORD }}
           FBF_KEY_ALIAS: ${{ secrets.FBF_KEY_ALIAS }}
         run: |
-          mkdir -p out; cp app/build/outputs/apk/debug/app-debug.apk out/file-by-file-v0.3.0-test.apk
+          mkdir -p out; cp app/build/outputs/apk/playtest/app-playtest.apk out/file-by-file-v0.4.0-test.apk
           if [ -z "$KEY" ]; then echo "::notice::No signing key set, so only the test build was made."; exit 0; fi
           echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
           FBF_KEYSTORE_FILE="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease
-          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.3.0.apk
+          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.4.0.apk
       - uses: actions/upload-artifact@v4
         with: { name: file-by-file, path: out/*.apk }
       - name: Release build for the phone test, signed with a key that is thrown away
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/once.jks" -storepass throwaway -alias once -keyalg RSA -validity 2 -dname CN=test
           FBF_KEYSTORE_FILE="$RUNNER_TEMP/once.jks" FBF_KEYSTORE_PASSWORD=throwaway FBF_KEY_ALIAS=once ./gradlew :app:assembleRelease
-          rm "$RUNNER_TEMP/once.jks"; mkdir -p check; cp app/build/outputs/apk/release/app-release.apk check/do-not-install.apk
+          rm "$RUNNER_TEMP/once.jks"; cp app/build/outputs/apk/release/app-release.apk check/do-not-install.apk
       - uses: actions/upload-artifact@v4
         with: { name: release-check-do-not-install, path: check, retention-days: 1 }
 
@@ -77,12 +82,15 @@ jobs:
       fail-fast: false
       matrix:
         api: [30, 33, 34, 36]
-        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages', 'allow apps unseen everything']
-        include: [{ api: 34, part: 'allow crowd' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume stack finish big' }, { api: 31, part: 'allow protect folder pages everything' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume stack finish big' }, { api: 35, part: 'allow protect folder pages everything' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps unseen everything', release: true }]
+        part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages viewer', 'allow apps unseen everything']
+        include: [{ api: 34, part: 'allow viewer crowd' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume stack finish big' }, { api: 31, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume stack finish big' }, { api: 35, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages viewer apps unseen everything', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: "${{ matrix.release && 'release-check-do-not-install' || 'file-by-file' }}", path: out }
+      - uses: actions/download-artifact@v4
+        if: contains(matrix.part, 'crowd')
+        with: { name: release-check-do-not-install, path: out }
       - run: pip install pillow numpy
       - name: Let the emulator use hardware speed
         run: |
@@ -96,7 +104,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.3.0-test' }}.apk shots setup ${{ matrix.part }} health
+          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || contains(matrix.part, 'crowd') && 'FBF_LAST=out/last.apk' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.4.0-test' }}.apk shots setup ${{ matrix.part }} health
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'phone-api${{ matrix.api }}-${{ strategy.job-index }}', path: shots }

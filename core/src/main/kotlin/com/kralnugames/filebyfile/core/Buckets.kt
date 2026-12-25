@@ -16,7 +16,8 @@ data class Bucket(
 object Buckets {
     const val TINY_BYTES = 10_000L
 
-    fun all(lib: Library, chosen: Map<String, String> = emptyMap()): List<Bucket> {
+    /** [everything]: all-files access is on, so documents come from the whole phone, not just folders picked by hand. */
+    fun all(lib: Library, chosen: Map<String, String> = emptyMap(), everything: Boolean = false): List<Bucket> {
         val ok = lib.files.filter { lib.isSortable(it) }
         val exact = Duplicates.exact(lib, chosen); val extras = exact.flatMap { it.extras }
         val similar = Duplicates.similar(lib)
@@ -34,7 +35,7 @@ object Buckets {
             Bucket("video-huge", BucketKind.VIDEOS, "Videos over 500 MB", "The boulders.", videos.filter { it.size >= 500 * MB }, emptyText = "No boulders on this floor."),
             Bucket("video-big", BucketKind.VIDEOS, "Videos, 100 to 500 MB", "Chunky ones.", videos.filter { it.size in 100 * MB until 500 * MB }, emptyText = "No chunky videos."),
             Bucket("downloads", BucketKind.DOWNLOADS, "Old downloads", "Not touched for ${months(lib.rules.oldDays)}.", ok.filter { it.category == Category.DOWNLOADS && lib.isOld(it) }, emptyText = "No old downloads that File by File can see."),
-            Bucket("documents", BucketKind.DOCUMENTS, "Old documents", "In folders you've shared, not touched for ${months(lib.rules.oldDays)}.", ok.filter { it.category == Category.DOCUMENTS && lib.isOld(it) }, emptyText = "Nothing old in the folders you've shared."),
+            Bucket("documents", BucketKind.DOCUMENTS, "Old documents", if (everything) "PDFs and other documents outside Download, not touched for ${months(lib.rules.oldDays)}." else "In folders you've shared, not touched for ${months(lib.rules.oldDays)}.", ok.filter { it.category == Category.DOCUMENTS && lib.isOld(it) }, emptyText = if (everything) "No old documents outside Download." else "Nothing old in the folders you've shared."),
             Bucket("blurry", BucketKind.BLURRY, "Photos that might be blurry", "A guess, not a fact. Look before you bin.", ok.filter { it.type == FileType.IMAGE && !it.isScreenshot && (lib.analysis[it.id]?.sharpness ?: Double.MAX_VALUE) < Sharpness.MIGHT_BE_BLURRY }, emptyText = "Nothing looks blurry."),
             Bucket("tiny", BucketKind.TINY, "Empty and tiny files", "Under 10 KB. They free almost nothing, but they're clutter.", ok.filter { it.size < TINY_BYTES }, emptyText = "No crumbs."),
         )

@@ -67,7 +67,9 @@ object Icons {
 enum class Look(val code: Char, val title: String) { PHOTO('p', "Photo"), VIDEO('v', "Video"), BOULDER('b', "Huge video"), SCREENSHOT('s', "Screenshot"), BOX('d', "Document"), AUDIO('a', "Audio") }
 
 /** A tile's artwork. Real pictures show through the window at [wx],[wy]. */
-class TileArt(val px: Px, val wx: Int, val wy: Int, val ww: Int, val wh: Int) { val lit: Px by lazy { px.outlined(0xFFFFFFFF, 2).outlined(INK) } }
+class TileArt(val px: Px, val wx: Int, val wy: Int, val ww: Int, val wh: Int) { 
+    // Made once for each kind of tile and shared, not once for every tile every time it's drawn or thrown.
+    val lit: Px by lazy { px.outlined(0xFFFFFFFF, 2).outlined(INK) }; val shade: Px by lazy { px.silhouette(0x662B1D3A) }; val back: Px by lazy { px.outlined(INK) }; val dust: Px by lazy { Art.dustOver(this) } }
 
 object Art {
     private val tiles = HashMap<String, TileArt>()

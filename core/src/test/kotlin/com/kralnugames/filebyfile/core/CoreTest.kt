@@ -228,4 +228,23 @@ class CoreTest {
         val fs = listOf(file("a", source = Source.FILE, folder = "Download", days = 300), file("b", source = Source.FILE, folder = "Download", days = 200), file("c", source = Source.FILE, folder = "SomeGame", days = 100)); val e = Buckets.all(lib(fs, fs.associate { it.id to "x" })).first { it.id == "exact" }
         assertEquals(setOf("b", "c"), e.files.mapTo(HashSet()) { it.id }); assertEquals(setOf("b"), e.preselect)
     }
+
+    // ---- one look at the floor ----
+    /** The floor used to go over every tile for each question. The one shared look must always give the same answers. */
+    @Test fun oneLookGivesTheSameAnswersAsManyDid() {
+        val r = java.util.Random(4); val files = (0 until 400).map { file("f$it", days = 60 + r.nextInt(900), folder = listOf("DCIM/Camera", "Download", "Pictures/Screenshots")[it % 3], fav = it % 50 == 0) }; val sha = (0 until 60).associate { "f$it" to "x${it / 3}" }
+        val store = MemoryStore(); val book = DecisionBook(emptyMap(), emptyList(), store)
+        fun now() = lib(files, sha, store.saved.toMap(), setOf("f7", "f8"))
+        val s = Session(1, Mode.BIG, NOW, Planner.big(now()))
+        repeat(120) { n -> val l = now(); s.settle(l)
+            val open = s.tiles.filter { t -> val left = s.openFiles(t, l); if (t.isStack) left.any { it.id != t.keeper } else left.isNotEmpty() }; val wave = open.firstOrNull()?.wave; val v = s.view(l)
+            assertEquals(open, v.open); assertEquals(wave, v.wave); assertEquals(open.count { it.wave == wave }, v.inWave); assertEquals(open.filter { it.wave == wave && it.slot >= 0 }, v.onFloor); assertSame("asking twice costs nothing", v, s.view(l))
+            assertEquals(l.bin.size to l.bin.sumOf { it.size }, l.binned); if (open.isEmpty()) return
+            if (n % 9 == 8) book.undo() else s.onFloor(l).shuffled(r).take(1 + r.nextInt(6)).forEach { t -> book.apply(s.wishes(t, Pile.entries[r.nextInt(3)], now()), now(), 1, NOW, "x") } }
+    }
+    @Test fun documentsBucketSaysWhereItLooked() {
+        val d = file("d", folder = "Documents", type = FileType.DOCUMENT, name = "a.pdf", source = Source.FILE)
+        fun b(all: Boolean, l: List<FileItem>) = Buckets.all(lib(l), everything = all).first { it.id == "documents" }
+        for (l in listOf(listOf(d), emptyList())) { assertFalse((b(true, l).hint + b(true, l).emptyText).contains("shared")); assertTrue(b(false, l).hint.contains("shared") && b(false, l).emptyText.contains("shared")) }
+    }
 }

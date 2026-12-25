@@ -70,6 +70,7 @@ def app():
 def stop(): sh(f'am force-stop {PKG}'); time.sleep(.4)
 exp=lambda: json.loads((WORK/'expected.json').read_text())
 def cat(rel,f): 
+    if rel.endswith(('.pdf','.txt')): return None # not visible without all-files access
     if rel.startswith('Download/'): return 'Downloads'
     if '/Screenshots/' in rel: return 'Screenshots'
     return {'mp4':'Videos','jpg':'Photos','mp3':'Audio'}.get(rel.rsplit('.',1)[-1])
@@ -185,7 +186,7 @@ def duplicates():
     ok(bool(wait('8 files moved to trash',40)),'app reports 8 moved'); shot('moved'); t=trashed(); cam=sh('ls -a /data/media/0/DCIM/Camera').split(); made=[r.split('/')[-1] for r in e['files'] if r.startswith('DCIM/Camera/')]
     ok(len(t)==8 and all('dup' in r for r in t),f'the disk agrees: {len(t)} in the trash'); ok(not [n for n in made if n not in cam],f'all {len(made)} camera files still there, none of them trashed')
 def restore():
-    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash')
+    app(); tap('^More$'); tap('^In the trash$'); time.sleep(1.5); shot('in-the-trash'); ok(bool(wait('^8 files, ',10)),'after being shut and opened again, the trash page still has all 8')
     for left in (7,6,5):
         m=[(t,b) for t,b,_ in nodes() if t and '_dup' in t]; ok(len(m)>0,'the trash page lists them')
         if not m: return
@@ -233,6 +234,48 @@ def protect():
         if i is not None and i+1<len(x): break
         scroll(); x=texts(); i=next((i for i,t in enumerate(x) if t=='Videos over 500 MB'),None)
     ok(i is not None and i+1<len(x) and 'boulders' in x[i+1],f'protected video has left its bucket: {x[i+1:i+2] if i is not None else x}')
+def hold(p): sh(f'input swipe {p[0]} {p[1]} {p[0]} {p[1]} 900'); time.sleep(1.2)
+def last(rx): # the preview lies over the page it came from, which may have a button of the same name
+    m=[(t,b) for t,b,_ in nodes() if t and re.search(rx,t)]; return m[-1] if m else None
+def ltap(rx):
+    m=last(rx)
+    if not m: ok(False,f'could not find "{rx}" in {texts()[:30]}'); raise SystemExit(1)
+    xy(mid(m[1])); time.sleep(.8)
+def look(): import io; import numpy as np; from PIL import Image; return np.asarray(Image.open(io.BytesIO(adb('exec-out','screencap','-p',raw=True))).convert('RGB')).astype(int)
+def middle(a): h,w=a.shape[:2]; return a[int(h*.3):int(h*.65),int(w*.1):int(w*.9)]
+def secs(rx): m=last(rx); return sum(int(v)*60**i for i,v in enumerate(reversed(re.findall(r'\d+',m[0])))) if m else None
+def viewer():
+    """The full-screen preview, with files that really open."""
+    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE allow'); app(); wait('Checking for|Looking (around|for)',90,gone=True)
+    def bucket(): app(); tap('^Buckets$'); scroll_to('^Old downloads$'); tap('^Old downloads$'); time.sleep(1.5)
+    def open_(n): m=scroll_to('^'+re.escape(n)+'$'); ok(bool(m),f'{n} is in the bucket'); hold((mid(m[1])[0],m[1][1]-120)); return bool(m)
+    w,h=size(); bucket()
+    if open_('wide_view.jpg'):
+        t=time.time(); time.sleep(1.5); m=last(r'^\d+ of \d+$'); shot('viewer-photo'); a=look(); ok(bool(m) and bool(last('^wide_view.jpg$')),f'photo fills the screen, with its place: {m and m[0]}'); ok(middle(a).std()>20,'and the picture is really there')
+        for _ in range(4):
+            sh(f'input tap {w//2} {h//2} & input tap {w//2} {h//2}; wait'); time.sleep(1.2); b=look(); z=abs(middle(a)-middle(b)).mean()
+            if z>8: break
+        ok(z>8,f'double tap zooms in (picture changed by {z:.0f})'); shot('viewer-zoomed'); sh(f'input swipe {w//2} {h//2} {w//4} {h//2-200} 500'); time.sleep(.8); c=look(); n=last(r'^\d+ of \d+$'); ok(abs(middle(b)-middle(c)).mean()>4 and n and n[0]==m[0],'dragging while zoomed moves the picture, not to the next file'); back()
+        ok(bool(wait('^Old downloads$',5)) and not last(r'^\d+ of \d+$'),'Back goes to the bucket'); open_('wide_view.jpg'); m=last(r'^\d+ of \d+$'); sh(f'input swipe {int(w*.8)} {h//2} {int(w*.2)} {h//2} 250'); time.sleep(1.5); n=last(r'^\d+ of \d+$'); at=lambda x:int(x[0].split()[0]); ok(n and at(n)==at(m)+1 or at(m)==int(m[0].split()[2]),f'swipe: from {m[0]} to {n and n[0]}')
+        sh(f'input swipe {int(w*.2)} {h//2} {int(w*.8)} {h//2} 250'); time.sleep(1.5); ltap('^Turn sideways$'); time.sleep(2.5); shot('viewer-sideways'); d=look(); ok(d.shape[1]>d.shape[0],'turns sideways'); back(); time.sleep(2); ok(look().shape[0]>look().shape[1] and bool(wait('^Old downloads$',5)),'and is upright again afterwards')
+        open_('wide_view.jpg'); ltap('^Info$'); shot('viewer-info'); ok(bool(wait('4000 × 3000',5)),'Info has the details'); back(); time.sleep(.5); ok(bool(last(r'^\d+ of \d+$')),'Back closes Info first'); back()
+    if open_('clip.mp4'):
+        time.sleep(2); p=wait('^Play$'); shot('viewer-video'); a=look(); ok(middle(a).std()>30,'video shows its first frame'); time.sleep(2); ok(secs(r'^\d+:\d\d$')==0 and bool(last('^Play$')),'and waits: nothing plays by itself'); ok(secs('left$')==12,f"time left: {last('left$')}")
+        xy(mid(p[1])); time.sleep(3); xy(mid(p[1])); time.sleep(1); s=secs(r'^\d+:\d\d$'); ok(bool(last('^Play$')) and s and 1<=s<=9,f'plays and pauses: at {s}s'); shot('viewer-video-paused'); ok(abs(middle(a)-middle(look())).mean()>1,'the picture has moved on')
+        q=last('^Place in the recording$')[1]; xy((int(q[0]+(q[2]-q[0])*.75),mid(q)[1])); time.sleep(1.5); s=secs(r'^\d+:\d\d$'); ok(s in (8,9),f'jumps to three quarters: {s}s'); back()
+    if open_('guide.pdf'):
+        ok(bool(wait('^Page 1 of 3$',10)),'PDF opens'); time.sleep(1); shot('viewer-pdf'); a=look(); ltap('^Next page$'); time.sleep(1.2); ok(bool(wait('^Page 2 of 3$',5)) and abs(middle(a)-middle(look())).mean()>.3,'and turns the page'); back()
+    if open_('notes.txt'): ok(bool(wait('Shopping for the test party',10)),'text file can be read'); shot('viewer-text'); back()
+    if open_('notes.txt'): k=mine("select count(*) from decision"); ltap('^Keep$'); ok(bool(wait('^Kept|kept',6)) and int(mine('select count(*) from decision'))==int(k)+1,'Keep from the preview, and back in the bucket')
+    if open_('guide.pdf'):
+        ltap('^Bin$'); ok(bool(wait('go to trash first',5)),'Bin from the preview asks the same question as before'); tap('^Yes, bin 1$'); time.sleep(1); ok('guide.pdf' in sh('ls /sdcard/Download'),'and moves nothing')
+        app(); tap('^Bin pile waiting'); time.sleep(1.5); m=wait('^guide.pdf$'); hold((mid(m[1])[0],m[1][1]-120)); wait('^Page 1 of 3$',10); ltap('^Protect$'); time.sleep(1); ok(bool(wait("The bin's empty",8)) and 'guide.pdf' in sh('ls /sdcard/Download'),'protecting a binned file takes it out of the bin')
+    bucket()
+    if open_('meme_0.jpg'):
+        ltap('^Bin$'); tap('^Yes, bin 1$'); time.sleep(1); fav=lambda v: sh(f"content update --uri content://media/external/images/media --bind is_favorite:i:{v} --where \"_display_name='meme_0.jpg'\""); fav(1); app(); wait('Checking for|Looking (around|for)',60,gone=True); tap('^Bin pile waiting'); time.sleep(1); ok(bool(wait('unprotect 1 protected file',8)),'made a favourite while in the bin: the bin says it is blocked'); shot('protected-blocks')
+        m=wait('^Move .* to trash'); ok(m is not True and m is not None,'the move button is there'); xy(mid(m[1])); time.sleep(2); ok(not wait('(?i)^(allow|move to trash)$',2) and 'meme_0.jpg' in sh('ls /sdcard/Download') and not [x for x in trashed() if 'meme' in x],'and pressing it does nothing'); back(); tap('^Bin pile waiting'); tap('^Take out$'); time.sleep(1); fav(0)
+    app(); tap('Quick Tidy'); time.sleep(3); t=tiles(); d=int(decided()); a=pick([x for x in t if not x[0].startswith('Stack')]); hold(mid(a[1])); m=last(r'^\d+ of \d+$'); shot('viewer-floor'); ok(bool(m),f'from the floor: {m and m[0]}'); back(); time.sleep(1); ok(sorted(x for x,_ in tiles())==sorted(x for x,_ in t),'Back: the floor is exactly as it was'); hold(mid(a[1])); ltap('^Later$'); time.sleep(1.5); ok(len(tiles())==len(t)-1 and int(decided())==d+1,'Later from the preview, back on the floor')
+    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE default')
 def folder():
     """Share one folder by hand. It also holds a photo the gallery already knows, which must still count once."""
     app(); tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); scroll_to('^Pick a folder$'); tap('^Pick a folder$'); time.sleep(3); shot('android-picker')
@@ -260,12 +303,40 @@ def crowd():
     ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); looked=lambda: int(mine('select count(*) from analysis where looked=1') or 0); left=looked(); a=time.time()
     while looked()<=left and time.time()-a<90: time.sleep(.5)
     print(f'     duplicate check of 1200 same-size candidates: {time.time()-a:.0f}s'); left=looked(); a=time.time(); time.sleep(12); print(f'     lookalike check: {(looked()-left)/(time.time()-a):.0f} photos a second on this emulator')
-    tap('Quick Tidy')
-    time.sleep(4); shot('crowd-floor'); sh(f'dumpsys gfxinfo {PKG} reset'); w,h=size()
-    for i in range(8):
-        t=tiles(); p=mid(pick(t)[1]); q=pile(['Keep','Bin','Later'][i%3]); sh(f'input swipe {p[0]} {p[1]} {q[0]} {q[1]} 700'); time.sleep(1)
-    g=sh(f'dumpsys gfxinfo {PKG}'); print('     while dragging:',', '.join(x.strip() for x in g.splitlines() if re.search(r'Total frames|Janky frames:|50th|90th',x))[:300]); print('     memory:',re.sub(r'\s+',' ',(re.search(r'TOTAL PSS:\s+\d+',sh(f'dumpsys meminfo {PKG}')) or ['?'])[0]),'KB')
-    ok(len(tiles())<=54,f'{len(tiles())} tiles drawn for {mine("select count(*) from tile")} waiting')
+    wait('Checking for|Looking (around|for)',150,gone=True); measure('v0.4.0, new'); ok(len(tiles())<=54,f'{len(tiles())} tiles drawn for {mine("select count(*) from tile")} waiting')
+    was=os.environ.get('FBF_LAST')
+    if not was: return
+    # The same phone, the same files: the last version as Kris had it, then this one put on over the top.
+    stop(); adb('uninstall',PKG); ok('Success' in adb('install',was),'the last version installs'); allow(); wait('Checking for|Looking (around|for)',170,gone=True); measure('v0.3.0, as it was sent out')
+    d=lambda: mine('select count(*),sum(pile) from decision'); k=d(); stop(); ok('Success' in adb('install','-r',str(pathlib.Path(was).with_name('debug.apk'))),'this version goes on over the last one'); app(); ok(d()==k and bool(wait('Carry on Big Mess',10)),f'every choice still there: {k}'); wait('Checking for|Looking (around|for)',90,gone=True); measure('v0.4.0, but still a debug build')
+    stop(); adb('install','-r',APK); app(); wait('Checking for|Looking (around|for)',90,gone=True); measure('v0.4.0, as it is sent out')
+def measure(name):
+    """How long the app's own thread spends on each frame, and how long frames take altogether. This phone draws in software, so only compare one line with another."""
+    got={}; w,h=size()
+    def frames():
+        head=None; o={}
+        for l in sh(f'dumpsys gfxinfo {PKG} framestats').splitlines():
+            c=l.strip().rstrip(',').split(',')
+            if c[0]=='Flags': head=c
+            elif head and len(c)>=len(head)-1 and c[0]=='0':
+                try: r=dict(zip(head,map(int,c)))
+                except ValueError: continue
+                o[r['IntendedVsync']]=((r['SyncQueued']-r['HandleInputStart'])/1e6,(r['FrameCompleted']-r['IntendedVsync'])/1e6)
+        return {k:v for k,v in o.items() if 0<=v[0]<5000 and 0<=v[1]<5000}
+    def part(n,l): sh(f'dumpsys gfxinfo {PKG} reset'); f={}; [(x(),time.sleep(.7),f.update(frames())) for x in l]; got[n]=f
+    def swipe(a,b,ms): sh(f'input swipe {a[0]} {a[1]} {b[0]} {b[1]} {ms}')
+    def floor(n):
+        q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(tiles(),6)]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
+        part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i]))])
+    import random
+    app(); tap('Quick Tidy'); time.sleep(4); shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
+    if last('^Start$'): ltap('^Start$')
+    time.sleep(5); shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
+    print(f'  == {name}'); pc=lambda l,p: sorted(l)[min(len(l)-1,int(len(l)*p))]
+    for n,f in got.items():
+        if not f: print(f'     {n}: no frames recorded'); continue
+        u=[a for a,_ in f.values()]; a=[b for _,b in f.values()]; print(f'     {n:20} {len(f):4} frames | app\'s own thread: middle {pc(u,.5):5.1f} ms, slowest tenth {pc(u,.9):5.1f}+, worst {max(u):5.0f}, over 16 ms {sum(x>16.7 for x in u)*100//len(u):3}% | whole frame: middle {pc(a,.5):5.0f}, slowest tenth {pc(a,.9):5.0f}+')
+    print('     memory:',re.sub(r'\s+',' ',(re.search(r'TOTAL PSS:\s+\d+',sh(f'dumpsys meminfo {PKG}')) or ['?'])[0]),'KB')
 def make_app(pkg,label):
     """A real, empty, installable app, signed with a key that is thrown away."""
     d=WORK.parent/'fbf-test-apps'; d.mkdir(exist_ok=True); sdk=pathlib.Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
@@ -326,12 +397,13 @@ def everything():
     sh('rm -rf /sdcard/Android/media/com.example.chat /sdcard/Download/.hidden /sdcard/Download/plans.zip')
 def pages():
     app(); tap('^Settings$'); time.sleep(1); shot('settings'); back(); tap('^How it works$'); time.sleep(1); shot('how'); back(); tap('^More$'); shot('more')
-    for p in ('Credits','Privacy',"What's New",'History'): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
+    ok(5<=len([t for t in texts() if t in ('In the trash','History','How it works','About','Review','Support')])<=6,'six buttons on More'); tap('^History$'); time.sleep(1); shot('history'); back(); tap('^About$'); time.sleep(1); shot('about')
+    for p in ('Credits','Privacy',"What's New"): tap(f'^{p}$'); time.sleep(1.2); shot(p.lower().replace("'",'').replace(' ','-')); back()
 def health():
     log=adb('logcat','-d'); bad=[c for c in log.split('FATAL EXCEPTION')[1:]]; ours=[c for c in bad if f'Process: {PKG},' in c[:400]]; ok(not ours,'no crashes'); print(''.join('     crash: '+l[l.find('AndroidRuntime:')+15:][:230]+'\n' for c in bad for l in c.splitlines()[:26] if 'AndroidRuntime' in l),end='')
     print('     killed or died:',[l[-170:] for l in log.splitlines() if re.search(r'(Process|Killing).*'+re.escape(PKG)+r'.*(died|dep|anr|crash)|ANR in',l)][:6]); pid=[l for l in log.splitlines() if re.search(r'IMG_|Screenshot_|bill_|holiday',l) and 'filebyfile' in l and not re.search(r'adbd|sqlite|shell|uiautomator|input',l)]; ok(not pid,'no file names in the app log'+(': '+pid[0][:160] if pid else ''))
     ok('INTERNET' not in sh(f'dumpsys package {PKG} | grep permission'),'no internet permission on the installed app')
-ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,apps,unseen,everything,crowd,health]
+ALL=[setup,deny,partial,allow,dashboard,buckets,duplicates,restore,quick,resume,stack,finish,big,protect,folder,pages,viewer,apps,unseen,everything,crowd,health]
 if __name__=='__main__':
     names=sys.argv[3:]
     for f in ALL:

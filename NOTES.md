@@ -1,6 +1,6 @@
 # NOTES: handover
 
-**Status:** v0.3.0, third build. Tested by robots on emulators with throwaway files. **Not yet tried by Kris on a real phone**, so feel, speed and sound are unjudged. Not announced, not on the hub, not on the Play Store.
+**Status:** v0.4.0, fourth build: playtest fixes only. Kris used v0.3.0 on a real phone: trash and restore work, and the percentages match Android's own page. The two faults found were a small preview and a floor that could be smoother. **v0.4.0 is tested by robots only so far**; whether it feels smooth is Kris's call. Not announced, not on the hub, not on the Play Store.
 
 ## Who worked on it
 - Kris: ideas, design, testing
@@ -42,6 +42,21 @@ A bug here deletes family photos. So:
 - `Model` ties it together. `ui/` is Compose. `ui/Pixel.kt` holds all the art, drawn in code at 1 pixel = 1 art pixel.
 - Floor: at most 50 tiles exist at once, however many files are waiting. Each is a small bitmap frame with a 256 px thumbnail from a fixed-size memory cache. At most 12 fly at a time. As a wave empties, fewer are dug up, so the rug shows through.
 
+## The full-screen preview
+- `ui/Viewer.kt` (pages, zoom, buttons), `ui/Player.kt` (video and audio), `data/Viewing.kt` (opens files). All Android's own parts: `ImageDecoder`, `MediaPlayer`, `PdfRenderer`. No permission, no library.
+- It can only read files and choose a pile. In a bucket, Bin still asks the same question as ticking does, and the copy marked "Staying" can't be binned from there.
+- Photos open at up to 10 million pixels (4 on small phones), decoded off the main thread. Only the page on show and its neighbour during a swipe are held, and nothing is kept after closing.
+- Videos open paused, and pause when the app leaves the screen or another app takes the sound.
+- The list and its "12 of 50" are fixed while it's open. On the floor it covers every tile left in this wave, not just the ones dug up.
+
+## Speed: what was slow, and why
+- Every earlier APK was a **debug build**, which Android runs much slower. `playtest` is built like the release but keeps the `.test` name and key. Always hand that one over.
+- Every move went over every tile about ten times and every file twice. `Session.view` looks once and remembers. The Overview, which the floor never shows, waits until things go quiet.
+- Shadows and stack edges were redrawn pixel by pixel for each tile, on the main thread. They're now made once per kind of tile (`TileArt`).
+- Picking up, dragging or landing one tile recomposed the whole floor. `FloorTile` and `Flying` keep that to themselves, and `Lay`s are reused when nothing about them changed.
+- The whole room was repainted on the main thread at every tenth tidied. Now it's painted aside and swapped in.
+- While scanning, the library was rebuilt on the main thread every few seconds. Now it's worked out aside (`rebuildAside`), and not at all mid-tidy until a stage ends.
+
 ## Decisions worth knowing
 - **minSdk 30 (Android 11):** the first Android with a system trash for photos, videos and audio. targetSdk 36.
 - **No in-app updater.** The Kralnu Standard asks for one, but it needs internet permission and the brief says no internet. The brief won. New versions are installed by hand.
@@ -61,7 +76,8 @@ A bug here deletes family photos. So:
 - `:app:testDebugUnitTest`: draws every screen with made-up files on a normal phone, a tiny one with large text, and a short wide window. Look at `app/build/pictures` after changing any layout. It caught the room not being drawn at all while every behaviour test passed.
 - `tests/device_test.py`: plays the app on Android 11 to 16 emulators with throwaway files and checks the answers against the disk. One run uses the shrunken release build.
 - Never edit Android's media database on Android 16, even with Android stopped: its media service dies of disk errors. The test turns the clock back while copying files instead.
-- Emulators draw in software, so they say nothing about smoothness. That needs a real phone.
+- Emulators draw in software, so their speeds only mean something next to each other. `crowd` plays the last version and this one on the same emulator with the same 6,000 extra photos, and updates one to the other on the way. How it feels needs a real phone.
+- `tests/clip.mp4` is a test card with a tone, made with ffmpeg.
 - Test builds from different machines are signed with different throwaway keys, so uninstall one before installing the next.
 
 ## Releasing

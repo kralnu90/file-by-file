@@ -52,25 +52,36 @@ class Session(val id: Long, val mode: Mode, val started: Long, tiles: List<Tile>
 
     /** The files in a tile that still need a decision. */
     fun openFiles(t: Tile, lib: Library): List<FileItem> = t.ids.mapNotNull { lib.byId[it] }.filter { lib.isUndecided(it) && !lib.isProtected(it) }
-    fun isOpen(t: Tile, lib: Library): Boolean = if (t.isStack) openFiles(t, lib).any { it.id != t.keeper } else openFiles(t, lib).isNotEmpty()
-    fun open(lib: Library) = tiles.filter { isOpen(it, lib) }
-    fun wave(lib: Library): Wave? = tiles.firstOrNull { isOpen(it, lib) }?.wave
-    fun progress(lib: Library): Int = if (tiles.isEmpty()) 100 else { val done = tiles.size - open(lib).size; if (done == tiles.size) 100 else minOf(99, done * 100 / tiles.size) }
+    /** Called for every tile after every move, so it makes no lists. */
+    fun isOpen(t: Tile, lib: Library): Boolean = t.ids.any { id -> (!t.isStack || id != t.keeper) && lib.byId[id]?.let { lib.isUndecided(it) && !lib.isProtected(it) } == true }
+
+    /** Everything the floor needs to know, from one look at the tiles. Looking again costs nothing until a tile or a decision changes. */
+    class View(internal val tiles: List<Tile>, internal val lib: Library, val open: List<Tile>) {
+        val wave = open.firstOrNull()?.wave
+        val inWave = open.count { it.wave == wave }
+        val onFloor = open.filter { it.wave == wave && it.slot >= 0 }
+        val progress = if (tiles.isEmpty() || open.isEmpty()) 100 else minOf(99, (tiles.size - open.size) * 100 / tiles.size)
+    }
+    @Volatile private var last: View? = null
+    fun view(lib: Library): View = last?.takeIf { it.lib === lib && it.tiles === tiles } ?: View(tiles, lib, tiles.filter { isOpen(it, lib) }).also { last = it }
+    fun open(lib: Library) = view(lib).open
+    fun wave(lib: Library): Wave? = view(lib).wave
+    fun progress(lib: Library): Int = view(lib).progress
 
     /** Tiles on the rug now. Digs up buried ones when there's room; returns the ones that moved so they can be saved. */
     fun settle(lib: Library): List<Tile> {
         val wave = wave(lib) ?: return emptyList()
-        val inWave = tiles.filter { it.wave == wave }; val open = inWave.filter { isOpen(it, lib) }
+        val total = tiles.count { it.wave == wave }; val open = view(lib).open.filter { it.wave == wave }
         val shown = open.filter { it.slot >= 0 }; val used = shown.mapTo(HashSet()) { it.slot }
         val moved = ArrayList<Tile>()
         // Undo can bring back a tile whose place has been taken; it gets the nearest free one.
         shown.groupBy { it.slot }.values.filter { it.size > 1 }.flatMap { it.drop(1) }.forEach { t -> free(used, t.slot)?.let { used += it; moved += t.copy(slot = it) } }
-        val need = Floor.target(open.size, inWave.size) - shown.size
+        val need = Floor.target(open.size, total) - shown.size
         if (need > 0) open.filter { it.slot < 0 }.take(need).forEach { t -> free(used, (t.seq * 31 + 17) % Floor.SLOTS)?.let { used += it; moved += t.copy(slot = it) } }
         if (moved.isNotEmpty()) { val m = moved.associateBy { it.seq }; tiles = tiles.map { m[it.seq] ?: it } }
         return moved
     }
-    fun onFloor(lib: Library): List<Tile> { val w = wave(lib) ?: return emptyList(); return tiles.filter { it.wave == w && it.slot >= 0 && isOpen(it, lib) } }
+    fun onFloor(lib: Library): List<Tile> = view(lib).onFloor
 
     /**
      * What putting this tile in a pile means. Binning a stack keeps one copy; if the copy meant to stay has gone since the

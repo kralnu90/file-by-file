@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.first
 
 class App : Application() { lateinit var model: Model; override fun onCreate() { super.onCreate(); model = Model(this) } }
 
-data class Settings(val oldDays: Int = 182, val recentDays: Int = 30, val sound: Boolean = true, val vibrate: Boolean = true, val calm: Boolean = false, val tileSize: Int = 1)
+data class Settings(val oldDays: Int = 182, val recentDays: Int = 30, /** Effects volume, 0 (off) to 3 (loud). */ val volume: Int = 2, val vibrate: Boolean = true, val calm: Boolean = false, val tileSize: Int = 1)
 
 enum class Stage { IDLE, LISTING, HASHING, LOOKING }
 /** [found] counts files as they turn up. [done]/[total] is the slow reading that follows. */
@@ -37,7 +37,7 @@ data class AppReport(val gone: List<AppItem>, val failed: List<AppItem>, val unt
 
 class Model(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val db = Db(app); val scanner = Scanner(app); val sound = Sound(app); val thumbs = Thumbs(app)
+    val db = Db(app); val scanner = Scanner(app); val sound = Sound(app); val thumbs = Thumbs(app); val viewing = Viewing(app)
     private val analyser = Analyser(app, db); private val mover = Mover(app)
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -76,7 +76,7 @@ class Model(private val app: Application) {
     var askApp: ((Intent) -> Unit)? = null
     private var answer: CompletableDeferred<Boolean>? = null
 
-    init { sound.on = settings.sound; scope.launch { load() } }
+    init { sound.volume = settings.volume; scope.launch { load() } }
 
     private suspend fun load() {
         val files = withContext(Dispatchers.IO) { db.files() }; val dec = withContext(Dispatchers.IO) { db.decisions() }; val journal = withContext(Dispatchers.IO) { db.journal() }
@@ -92,19 +92,22 @@ class Model(private val app: Application) {
     private val sessionId get() = current?.id ?: lastSession
 
     // ---- library ----
-    private fun rebuild(files: List<FileItem> = lib.files) {
+    private fun rebuild(files: List<FileItem> = lib.files) { lib = library(files, book.decisions); changed() }
+    /** The same, worked out away from the screen so it can't make a drag stutter. If anything changed meanwhile, that work is thrown away and done again. */
+    private suspend fun rebuildAside() { while (true) { val was = lib; val rules = settings; val decided = HashMap(book.decisions); val l = withContext(Dispatchers.Default) { library(was.files, decided) }; if (lib === was && settings === rules) { lib = l; changed(); return } } }
+    private fun library(files: List<FileItem>, decided: Map<String, Decision>): Library {
         val stamps = files.associate { it.id to it.stamp }
         // The same file gets a new address when all-files access is switched on or off. Protection goes by where it lives as well, so it can't slip off.
         val guarded = protection.filter { it.third == 1 }; val places = guarded.mapTo(HashSet()) { placeOf(it.second) }
-        lib = Library(files, analyser.known(files), book.decisions, guarded.mapTo(HashSet()) { it.first }.apply { files.forEach { if (it.key != null && it.key in places) add(it.id) } },
+        return Library(files, analyser.known(files), decided, guarded.mapTo(HashSet()) { it.first }.apply { files.forEach { if (it.key != null && it.key in places) add(it.id) } },
             protection.filter { it.third == -1 && stamps[it.first] == it.second }.mapTo(HashSet()) { it.first }, Rules(settings.oldDays, settings.recentDays), sessionId, System.currentTimeMillis())
-        changed()
     }
     private fun placeOf(stamp: String) = stamp.substringBeforeLast('|').substringBeforeLast('|')
     private fun changed() {
         current?.let { s -> db.moveTiles(s.id, s.settle(lib)) }; floorTick++; canUndo = book.canUndo
-        overviewJob?.cancel(); val l = lib; val t = totals; val c = choices
-        overviewJob = scope.launch { if (overview != null) delay(120); val o = withContext(Dispatchers.Default) { Overview(l, t, Breakdown.categories(l.files, t), Breakdown.folders(l.files, t), Buckets.all(l, c), TrashGate.review(l)) }; overview = o }
+        overviewJob?.cancel(); val l = lib; val t = totals; val c = choices; val all = sight.everything
+        // Nothing on the floor shows this, and working it out for thousands of files after every single move is what a phone notices.
+        overviewJob = scope.launch { if (overview != null) delay(if (current != null) 1500 else 120); val o = withContext(Dispatchers.Default) { Overview(l, t, Breakdown.categories(l.files, t), Breakdown.folders(l.files, t), Buckets.all(l, c, all), TrashGate.review(l)) }; overview = o }
     }
 
     // ---- coming and going ----
@@ -135,10 +138,10 @@ class Model(private val app: Application) {
                 prefs.edit { putLong("scanAt", at); putString("generation", gen) }; rebuild(files)
                 scan = scan.copy(stage = Stage.HASHING, at = at, hashesLeft = analyser.toHash(files).size, looksLeft = analyser.toLook(files).size)
                 var shown = System.currentTimeMillis()
-                val step: suspend (Int, Int) -> Unit = { n, of -> rest(); val t = System.currentTimeMillis(); if (n % 10 == 0 || of < 50 || t - shown > 4000) withContext(Dispatchers.Main) { scan = scan.copy(done = n, total = of); if (t - shown > 4000) { shown = t; rebuild() } } }
-                withContext(Dispatchers.IO) { analyser.hash(files, step) }; rebuild()
+                val step: suspend (Int, Int) -> Unit = { n, of -> rest(); val t = System.currentTimeMillis(); if (n % 10 == 0 || of < 50 || t - shown > 4000) withContext(Dispatchers.Main) { scan = scan.copy(done = n, total = of); if (t - shown > 4000 && current == null) { shown = t; rebuildAside() } } }
+                withContext(Dispatchers.IO) { analyser.hash(files, step) }; rebuildAside()
                 scan = scan.copy(stage = Stage.LOOKING, done = 0, total = 0, hashesLeft = 0)
-                withContext(Dispatchers.IO) { analyser.look(files, step) }; rebuild()
+                withContext(Dispatchers.IO) { analyser.look(files, step) }; rebuildAside()
                 scan = scan.copy(stage = Stage.IDLE, looksLeft = 0)
             } catch (e: SecurityException) { scan = scan.copy(stage = Stage.IDLE, stopped = true); sight = scanner.sight() }
             catch (e: NoAnswer) { scan = scan.copy(stage = Stage.IDLE, stopped = true); message = NO_ANSWER }
@@ -147,6 +150,7 @@ class Model(private val app: Application) {
     private var restedAt = 0L
     private suspend fun rest() {
         currentCoroutineContext().ensureActive(); visible.first { it }
+        if (current != null) delay(25) // playing comes first: leave the phone room to breathe between files
         val t = System.currentTimeMillis(); if (!scan.paused && t - restedAt < 1500) return // asking about battery and heat for every file would cost more than reading it
         while (true) { val why = analyser.tired(); if (why == null && !scan.paused) break; withContext(Dispatchers.Main) { if (scan.resting != why) scan = scan.copy(resting = why) }; delay(if (scan.paused) 250 else 5000) }
         if (scan.resting != null) withContext(Dispatchers.Main) { scan = scan.copy(resting = null) }
@@ -198,7 +202,7 @@ class Model(private val app: Application) {
         db.startSession(SavedSession(id, mode, s.started, null, includeRecent, before), s.tiles, totals.used); sessions = sessions + (mode to s); current = s; lib = l; changed(); return true
     }
     fun resume(mode: Mode) { val s = sessions[mode] ?: return; current = s; lib = lib.with(session = s.id); changed() }
-    fun leaveFloor() { val s = current ?: return; if (s.open(lib).isEmpty()) end(s); current = null; refreshHistory() }
+    fun leaveFloor() { val s = current ?: return; if (s.open(lib).isEmpty()) end(s); current = null; changed(); refreshHistory() }
     fun end(s: Session) { if (sessions[s.mode]?.id == s.id) { db.endSession(s.id, System.currentTimeMillis()); sessions = sessions - s.mode }; refreshHistory() }
     fun refreshHistory() { scope.launch { history = withContext(Dispatchers.IO) { db.flush(); db.history() } } }
 
@@ -302,8 +306,8 @@ class Model(private val app: Application) {
     }
 
     // ---- settings ----
-    private fun loadSettings() = Settings().let { d -> Settings(prefs.getInt("old", d.oldDays), prefs.getInt("recent", d.recentDays), prefs.getBoolean("sound", d.sound), prefs.getBoolean("vibrate", d.vibrate), prefs.getBoolean("calm", d.calm), prefs.getInt("tile", d.tileSize)) }
-    fun set(s: Settings) { val rules = s.oldDays != settings.oldDays || s.recentDays != settings.recentDays; settings = s; sound.on = s.sound; prefs.edit { putInt("old", s.oldDays); putInt("recent", s.recentDays); putBoolean("sound", s.sound); putBoolean("vibrate", s.vibrate); putBoolean("calm", s.calm); putInt("tile", s.tileSize) }; if (rules) rebuild() }
+    private fun loadSettings() = Settings().let { d -> Settings(prefs.getInt("old", d.oldDays), prefs.getInt("recent", d.recentDays), prefs.getInt("volume", if (prefs.getBoolean("sound", true)) d.volume else 0), prefs.getBoolean("vibrate", d.vibrate), prefs.getBoolean("calm", d.calm), prefs.getInt("tile", d.tileSize)) }
+    fun set(s: Settings) { val rules = s.oldDays != settings.oldDays || s.recentDays != settings.recentDays; settings = s; sound.volume = s.volume; prefs.edit { putInt("old", s.oldDays); putInt("recent", s.recentDays); putInt("volume", s.volume); putBoolean("vibrate", s.vibrate); putBoolean("calm", s.calm); putInt("tile", s.tileSize) }; if (rules) rebuild() }
     fun resetDecisions() { db.resetDecisions(); book = DecisionBook(emptyMap(), emptyList(), db); choices = emptyMap(); sessions = emptyMap(); current = null; rebuild(); refreshHistory(); message = "All Keep, Bin and Later choices cleared. Your files weren't touched." }
     fun wipe() { scanJob?.cancel(); db.wipe(); analyser.forget(); thumbs.clear(); prefs.edit { remove("scanAt"); remove("generation") }; protection = emptyList(); befores.clear(); book = DecisionBook(emptyMap(), emptyList(), db); choices = emptyMap(); sessions = emptyMap(); current = null; trash = emptyList(); scan = ScanState(stopped = true); rebuild(emptyList()); overview = null; refreshHistory(); message = "Forgotten. Your files weren't touched." }
 }

@@ -32,13 +32,14 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
 
 @Composable fun BucketScreen() {
     val m = LocalModel.current; val nav = LocalNav.current; val b = m.overview?.buckets?.firstOrNull { it.id == nav.arg } ?: return; val used = m.totals.used; val lib = m.lib
-    var ticks by remember(b.id) { mutableStateOf(b.preselect) }; var look by remember { mutableStateOf<FileItem?>(null) }; var sure by remember { mutableStateOf<Pile?>(null) }
+    var ticks by remember(b.id) { mutableStateOf(b.preselect) }; var look by remember { mutableStateOf<FileItem?>(null) }; val shown = remember(b) { when (b.kind) { BucketKind.EXACT -> b.exact.flatMap { it.files }; BucketKind.SIMILAR -> b.similar.flatMap { it.files }; else -> b.files }.distinctBy { it.id } }; var sure by remember { mutableStateOf<Pile?>(null) }; var one by remember { mutableStateOf<FileItem?>(null) }
     val all = b.files; val ids = remember(b) { all.mapTo(HashSet()) { it.id } }
     // If the kept copy changes, the ticks follow: the new keeper is never ticked and the old one becomes an extra.
     LaunchedEffect(b) { if (b.kind == BucketKind.EXACT) { val gone = ticks - ids; if (gone.isNotEmpty()) ticks = (ticks intersect ids) + b.exact.filter { g -> g.files.any { it.id in gone } }.flatMap { g -> g.extras.map { it.id } } } else ticks = ticks intersect ids }
-    val sel = all.filter { it.id in ticks }; val selSize = sel.sumOf { it.size }
+    val sel = remember(b, ticks) { all.filter { it.id in ticks } }; val selSize = remember(sel) { sel.sumOf { it.size } }
     fun flip(f: FileItem) { if (f.id in ids) { ticks = if (f.id in ticks) ticks - f.id else ticks + f.id; m.sound.play(Fx.TAP) } }
-    fun go(p: Pile) { sure = null; val done = m.decide(sel.associateWith { p }, "${b.title} to ${p.name.lowercase()}"); m.sound.play(if (p == Pile.BIN) Fx.THUNK else Fx.KEEP); m.message = when (p) { Pile.BIN -> "${Fmt.count(done.size)} on the bin pile. Nothing deleted yet."; Pile.KEEP -> "${Fmt.count(done.size)} kept."; Pile.LATER -> "${Fmt.count(done.size)} put aside for next time." }; ticks = emptySet() }
+    /** [l] is the ticked files, or the one being looked at, in which case the ticks stay as they are. */
+    fun go(p: Pile, l: List<FileItem> = sel) { sure = null; one = null; val done = m.decide(l.associateWith { p }, "${b.title} to ${p.name.lowercase()}"); m.sound.play(if (p == Pile.BIN) Fx.THUNK else Fx.KEEP); m.message = when (p) { Pile.BIN -> "${Fmt.count(done.size)} on the bin pile. Nothing deleted yet."; Pile.KEEP -> "${Fmt.count(done.size)} kept."; Pile.LATER -> "${Fmt.count(done.size)} put aside for next time." }; ticks = if (l === sel) emptySet() else ticks - l.map { it.id }.toSet() }
     Page(b.title, scroll = false, foot = {
         T(if (sel.isEmpty()) "Nothing ticked" else sizeLine(sel.size, selSize, used), 18)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Bin", "bin", Modifier.weight(1.3f), on = sel.isNotEmpty(), fill = SUN) { sure = Pile.BIN }; Btn("Keep", modifier = Modifier.weight(1f), on = sel.isNotEmpty()) { go(Pile.KEEP) }; Btn("Later", modifier = Modifier.weight(1f), on = sel.isNotEmpty()) { go(Pile.LATER) } }
@@ -48,19 +49,21 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
             when (b.kind) {
                 BucketKind.EXACT -> b.exact.forEach { g ->
                     item("h${g.sha256}", { GridItemSpan(maxLineSpan) }) { Column(Modifier.padding(top = 8.dp)) { T("${g.files.size} identical copies · ${Fmt.size(g.reclaimable)} back", 18); T(g.reason.text, 16, 0xFF22704F) } }
-                    items(g.files, { it.id }) { f -> val extra = f.id in ids; Cell(f, if (extra) f.id in ticks else null, if (f.id == g.keeper.id) "Staying" else if (!extra) "Left alone" else f.folder, if (f.id == g.keeper.id) 0xFF22704F else GREY, if (extra) "Keep this one" to { m.chooseCopy(g.sha256, f) } else null, { look = f }) { flip(f) } } }
+                    items(g.files, { it.id }, contentType = { "file" }) { f -> val extra = f.id in ids; Cell(f, if (extra) f.id in ticks else null, if (f.id == g.keeper.id) "Staying" else if (!extra) "Left alone" else f.folder, if (f.id == g.keeper.id) 0xFF22704F else GREY, if (extra) "Keep this one" to { m.chooseCopy(g.sha256, f) } else null, { look = f }) { flip(f) } } }
                 BucketKind.SIMILAR -> b.similar.forEachIndexed { i, g ->
                     item("s${g.files[0].id}", { GridItemSpan(maxLineSpan) }) { Column(Modifier.padding(top = 8.dp)) { T("These ${g.files.size} look similar", 18); if (g.files.all { it.id in ticks }) T("Every photo in this group is ticked. Sure you don't want one?", 16, 0xFFA02A42) else { val best = g.files[0]; if (best.pixels > g.files[1].pixels) T("The first one is the biggest picture.", 16, GREY) } } }
-                    items(g.files, { "$i${it.id}" }) { f -> Cell(f, f.id in ticks, if (f.pixels > 0) "${f.width} × ${f.height}" else null, look = { look = f }) { flip(f) } } }
-                else -> items(all, { it.id }) { f -> Cell(f, f.id in ticks, if (b.kind == BucketKind.BLURRY) "might be blurry" else f.folder, look = { look = f }) { flip(f) } }
+                    items(g.files, { "$i${it.id}" }, contentType = { "file" }) { f -> Cell(f, f.id in ticks, if (f.pixels > 0) "${f.width} × ${f.height}" else null, look = { look = f }) { flip(f) } } }
+                else -> items(all, { it.id }, contentType = { "file" }) { f -> Cell(f, f.id in ticks, if (b.kind == BucketKind.BLURRY) "might be blurry" else f.folder, look = { look = f }) { flip(f) } }
             }
         }
     }
-    look?.let { f -> FileSheet(f, { look = null }, null, null) }
-    if (sure != null) Sheet("Put these on the bin pile?", { sure = null }) {
+    look?.let { f -> Viewing(shown, f, { look = null }) { x, p -> look = null
+        if (p == Pile.BIN && b.kind == BucketKind.EXACT && x.id !in ids) m.message = "That's the copy that's staying. To bin it, choose \"Keep this one\" on another copy first."
+        else if (p == Pile.BIN) one = x else go(p, listOf(x)) } }
+    if (sure != null || one != null) Sheet(if (one != null) "Put this on the bin pile?" else "Put these on the bin pile?", { sure = null; one = null }) { val sel = one?.let { listOf(it) } ?: sel; val selSize = sel.sumOf { it.size }
         val docs = sel.filter { it.source == Source.DOC }
         T(sizeLine(sel.size, selSize, used), 21); T(if (docs.isEmpty()) "These go to trash first, not permanent deletion. You'll check the whole pile once more before anything moves." else if (docs.size == sel.size) "These are in folders you shared, which have no trash. You'll be asked separately before anything is deleted for good." else "${sel.size - docs.size} go to trash first, not permanent deletion. ${docs.size} are in folders with no trash and get their own separate question.", 17)
-        Btn("Yes, bin ${sel.size}", "bin", Modifier.fillMaxWidth(), true) { go(Pile.BIN) }; Btn("Not yet", modifier = Modifier.fillMaxWidth()) { sure = null } }
+        Btn("Yes, bin ${sel.size}", "bin", Modifier.fillMaxWidth(), true) { go(Pile.BIN, sel) }; Btn("Not yet", modifier = Modifier.fillMaxWidth()) { sure = null; one = null } }
 }
 
 // ---------------------------------------------------------------- the bin, reviewed
@@ -89,7 +92,7 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
             val docs = r.permanent.filter { it !in r.blocked }; if (docs.isNotEmpty()) { wide("d") { Column { H("Permanent delete"); T("These are in folders you shared. Android has no trash for them, so they can't be brought back.", 16, 0xFFA02A42) } }; files("d", docs) { "permanent delete" } }
         }
     }
-    look?.let { f -> FileSheet(f, { look = null }, null, null) }
+    look?.let { f -> Viewing(r.blocked + (r.media + r.unasked + r.permanent).filter { it !in r.blocked }, f, { look = null }) { x, p -> look = null; if (p != Pile.BIN) { m.decide(mapOf(x to p), "took ${x.name} out of the bin"); m.message = if (p == Pile.KEEP) "Out of the bin and kept." else "Out of the bin, put aside for later." } } }
     if (unasked) { var yes by remember { mutableStateOf(false) }; val apps = r.unasked.count { it.mayBelongToAnApp }; Sheet("Move these to the trash?", { unasked = false }) {
         T("${Fmt.count(r.unasked.size)}, ${Fmt.size(r.unasked.sumOf { it.size })}. You can put them back for about 30 days, from \"In the trash\" here.", 19); r.unasked.take(8).forEach { T("• ${it.name}", 16, GREY, lines = 1) }; if (r.unasked.size > 8) T("…and ${r.unasked.size - 8} more.", 16, GREY)
         if (apps > 0) T("${Fmt.count(apps)} outside Download and Documents. An app might need ${if (apps == 1) "it" else "them"}, so only go on if you know what ${if (apps == 1) "it is" else "they are"}.", 16, 0xFFA02A42)
@@ -129,5 +132,11 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
     Page("Protected files", scroll = false) { LazyVerticalGrid(GridCells.Adaptive(106.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("top", { GridItemSpan(maxLineSpan) }) { T(if (p.isEmpty()) "Nothing protected yet. Hold any tile and choose Protect. Gallery favourites are protected from the start, if your gallery shares them with Android." else "${Fmt.count(p.size)} that will never turn up on the floor or in a bucket.", 17) }
         items(p, { it.id }) { f -> Cell(f, null, if (f.favourite) "Favourite" else null, action = "Unprotect" to { m.protect(f, false) }, look = { look = f }) { look = f } } } }
-    look?.let { f -> FileSheet(f, { look = null }, null, null) }
+    look?.let { f -> Viewing(p, f, { look = null }, null) }
+}
+
+/** The full-size preview for a page of files. The list is fixed when it opens, so "12 of 50" means the same thing until it closes. */
+@Composable private fun Viewing(all: List<FileItem>, at: FileItem, close: () -> Unit, to: ((FileItem, Pile) -> Unit)?) {
+    val l = remember(at) { all.map { Peek(it, it.id) } }
+    Viewer(l, l.indexOfFirst { it.key == at.id }.coerceAtLeast(0), close, to?.let { t -> { k, p -> t(k.file, p) } })
 }
