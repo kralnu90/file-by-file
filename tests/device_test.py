@@ -256,8 +256,8 @@ def preview():
     w,h=size(); bucket()
     if open_('wide_view.jpg'):
         t=time.time(); time.sleep(1.5); m=last(r'^\d+ of \d+$'); shot('viewer-photo'); a=look(); ok(bool(m) and bool(last('^wide_view.jpg$')),f'photo fills the screen, with its place: {m and m[0]}'); ok(middle(a).std()>20,'and the picture is really there')
-        for _ in range(4):
-            sh(f'input tap {w//2} {h//2}; input tap {w//2} {h//2}'); time.sleep(1.2); b=look(); z=abs(middle(a)-middle(b)).mean()
+        for gap in (.12,.18,.08,.25,.15): # started side by side, because on Android 11 each tap takes too long to get going
+            sh(f'(input tap {w//2} {h//2} &) ; sleep {gap}; input tap {w//2} {h//2}'); time.sleep(1.2); b=look(); z=abs(middle(a)-middle(b)).mean()
             if z>8 and last(r'^\d+ of \d+$'): break
             print(f'     double tap not taken as one: changed by {z:.0f}'); back(); open_('wide_view.jpg'); time.sleep(1.5); a=look()
         ok(z>8 and bool(last(r'^\d+ of \d+$')),f'double tap zooms in (picture changed by {z:.0f})'); shot('viewer-zoomed'); sh(f'input swipe {w//2} {h//2} {w//4} {h//2-200} 500'); time.sleep(.8); c=look(); n=last(r'^\d+ of \d+$'); v=abs(middle(b)-middle(c)).mean(); ok(v>4 and n and n[0]==m[0],f'dragging while zoomed moves the picture (changed by {v:.0f}), not to the next file: {n and n[0]}'); back()
@@ -332,12 +332,18 @@ def measure(name):
     def part(n,l): sh(f'dumpsys gfxinfo {PKG} reset'); f={}; [(x(),time.sleep(.7),f.update(frames())) for x in l]; got[n]=f
     def swipe(a,b,ms): sh(f'input swipe {a[0]} {a[1]} {b[0]} {b[1]} {ms}')
     def floor(n):
-        q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(tiles(),6)]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
+        t=tiles(); print(f'     {n}: {len(t)} tiles on the floor'); q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(t,min(6,len(t)))]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
         part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i%2*2]))])
     import random
     app(); tap('Quick Tidy'); time.sleep(4); shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
     if last('^Start$'): ltap('^Start$')
-    time.sleep(5); shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
+    time.sleep(5)
+    for _ in range(12): # the first wave is only the few duplicates, so clear it to reach a full floor
+        if len(tiles())>=20: break
+        swipe((90,int(h*.21)),(w-90,int(h*.80)),700); time.sleep(1)
+        if wait('picked up|^Look$',3): xy(pile('Keep')); time.sleep(1.6)
+        if wait('^Keep going$',2): tap('^Keep going$'); time.sleep(2)
+    shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
     print(f'  == {name}'); pc=lambda l,p: sorted(l)[min(len(l)-1,int(len(l)*p))]
     for n,f in got.items():
         if not f: print(f'     {n}: no frames recorded'); continue
