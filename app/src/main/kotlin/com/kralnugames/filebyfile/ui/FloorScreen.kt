@@ -25,16 +25,21 @@ import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 /** Everything about one tile that doesn't move. */
-private class Lay(val tile: Tile, val file: FileItem, val files: List<FileItem>, val art: TileArt, val centre: Offset, val w: Float, val h: Float, val turn: Float, val old: Boolean, val later: Int) {
-    val size get() = if (tile.isStack) files.filter { it.id != tile.keeper }.sumOf { it.size } else file.size
+private class Lay(val tile: Tile, val file: FileItem, val files: List<FileItem>, val art: TileArt, val centre: Offset, val w: Float, val h: Float, val turn: Float, val old: Boolean, val later: Int, /** For a crate, how many files are still to be sorted in it and how big they are. */ val count: Int = 1, val bytes: Long = 0) {
+    val size get() = if (tile.isCrate) bytes else if (tile.isStack) files.filter { it.id != tile.keeper }.sumOf { it.size } else file.size
+    val name get() = tile.folder?.substringAfterLast('/') ?: file.name
     fun hit(p: Offset, grow: Float) = abs(p.x - centre.x) <= w / 2 + grow && abs(p.y - centre.y) <= h / 2 + grow
-    fun same(o: Lay) = tile == o.tile && file == o.file && files == o.files && art === o.art && centre == o.centre && old == o.old && later == o.later
-    val spoken: String by lazy { if (tile.isStack) "Stack of ${files.size} identical copies of ${file.name}, ${Fmt.size(size)} to get back" else "${file.look().title}, ${file.name}, ${Fmt.size(file.size)}, ${ago(file.date)}" }
+    fun same(o: Lay) = tile == o.tile && file == o.file && files == o.files && art === o.art && centre == o.centre && old == o.old && later == o.later && count == o.count && bytes == o.bytes
+    val spoken: String by lazy { if (tile.isCrate) "Folder $name, ${Fmt.count(count)}, ${Fmt.size(bytes)}" else if (tile.isStack) "Stack of ${files.size} identical copies of ${file.name}, ${Fmt.size(size)} to get back" else "${file.look().title}, ${file.name}, ${Fmt.size(file.size)}, ${ago(file.date)}" }
 }
 private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: Boolean, val delay: Int)
 
 @Composable fun FloorScreen() {
     val m = LocalModel.current; val nav = LocalNav.current; val s = m.current ?: run { LaunchedEffect(Unit) { nav.home() }; return }
+    key(s.id) { Floor1(s) } // opening a crate from a Quick Tidy lays a different floor
+}
+@Composable private fun Floor1(s: Session) {
+    val m = LocalModel.current; val nav = LocalNav.current
     val view = LocalView.current; val density = LocalDensity.current; val calm = m.settings.calm
     fun buzz(k: Int) { if (m.settings.vibrate) view.performHapticFeedback(k) }
     val tick = m.floorTick; val lib = m.lib
@@ -44,12 +49,13 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
     val flyers = remember { mutableStateListOf<Flyer>() }; val bumps = remember { mutableStateMapOf<Pile, Int>() }
     var menu by remember { mutableStateOf(false) }; var look by remember { mutableStateOf<Look1?>(null) }; val kept = remember { HashMap<Int, Lay>() }
     var banner by remember { mutableStateOf<Wave?>(null) }; var lastWave by remember { mutableStateOf<Wave?>(null) }; var opening by remember { mutableStateOf(true) }
-    LaunchedEffect(wave) { if (wave == null) { kotlinx.coroutines.delay(if (calm) 200 else 800); nav.swap(Route.END) } else { if (s.mode == Mode.BIG && wave != lastWave) { opening = lastWave == null; if (!opening || progress == 0) { banner = wave; if (!opening) m.sound.play(Fx.WAVE); if (opening) { kotlinx.coroutines.delay(1600); banner = null } } }; lastWave = wave } }
+    LaunchedEffect(wave) { if (wave == null) { kotlinx.coroutines.delay(if (calm) 200 else 800); nav.swap(Route.END) } else { if (s.mode != Mode.QUICK && wave != lastWave) { opening = lastWave == null; if (wave == Wave.OPENED) banner = null; if (wave != Wave.OPENED && (!opening || progress == 0)) { banner = wave; if (!opening) m.sound.play(Fx.WAVE); if (opening) { kotlinx.coroutines.delay(1600); banner = null } } }; lastWave = wave } }
     BackHandler { if (menu) menu = false else menu = true }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c(0xFF3A2850))) {
+        val scopeDp = if (s.scope.isEmpty()) 0.dp else 54.dp * density.fontScale.coerceAtLeast(1f)
         val W = constraints.maxWidth.toFloat(); val H = constraints.maxHeight.toFloat(); val px = max(1, (2 * density.density).roundToInt())
-        val top = with(density) { WindowInsets.safeDrawing.getTop(density) + 116.dp.toPx() }; val bottom = WindowInsets.safeDrawing.getBottom(density).toFloat()
+        val top = with(density) { WindowInsets.safeDrawing.getTop(density) + (116.dp + scopeDp).toPx() }; val bottom = WindowInsets.safeDrawing.getBottom(density).toFloat()
         val pileDp = 126.dp + 44.dp * (density.fontScale - 1).coerceIn(0f, 1f); val pileH = with(density) { pileDp.toPx() }; val pileTop = H - bottom - pileH
         val aw = ceil(W / px).toInt(); val ah = ceil(H / px).toInt(); val wallY = ((top + with(density) { (if (H.toDp() < 600.dp) 6.dp else 62.dp).toPx() }) / px).toInt(); val rugEnd = (pileTop / px).toInt() + 1
         val step = progress / 10
@@ -64,6 +70,9 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
         val room4 = sqrt(rug.width * max(1f, rug.height) / (density.density * density.density) / (400f * 540f)).coerceIn(.7f, 1.2f); val grow = listOf(.9f, 1f, 1.14f)[m.settings.tileSize] * room4
         val lays = remember(tick, W, H, grow) {
             s.onFloor(lib).mapNotNull { t ->
+                if (t.isCrate) { var n = 0; var b = 0L; var f: FileItem? = null; for (id in t.ids) { val x = lib.byId[id] ?: continue; if (lib.isUndecided(x) && !lib.isProtected(x)) { n++; b += x.size; if (f == null) f = x } }; f ?: return@mapNotNull null
+                    val a = Art.tile(Look.CRATE, (maxOf(Floor.tileDp(b), FloorPicture.CRATE_DP) * grow * density.density / px).roundToInt(), false, crateLabel(t.folder!!)); val (x, y, r) = Floor.place(t.slot); val w = a.px.w * px.toFloat(); val h = a.px.h * px.toFloat()
+                    return@mapNotNull Lay(t, f, emptyList(), a, Offset(within(rug.left + x * rug.width, w / 2 + 4, W - w / 2 - 14 * density.density), within(rug.top + y * rug.height, rug.top + h / 2 - 2 * px, rug.bottom - h / 2 + 4 * px)), w, h, r * .3f, false, lib.decisions[f.id]?.deferred ?: 0, n, b).let { new -> kept[t.seq]?.takeIf { it.same(new) } ?: new.also { kept[t.seq] = it } } }
                 val fs = t.ids.mapNotNull { lib.byId[it] }; val f = (t.keeper?.let { lib.byId[it] } ?: fs.firstOrNull()) ?: return@mapNotNull null
                 val n = (Floor.tileDp(fs.maxOf { it.size }) * grow * density.density / px).roundToInt(); val old = lib.isOld(f); val a = Art.tile(f.look(), n, false, f.ext())
                 val (x, y, r) = Floor.place(t.slot); val w = a.px.w * px.toFloat(); val h = a.px.h * px.toFloat()
@@ -73,18 +82,20 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
         picked = picked.filterTo(HashSet()) { id -> lays.any { it.tile.seq == id } }.let { if (it.size == picked.size) picked else it }
         fun pileAt(p: Offset): Pile? = if (p.y < pileTop - 14 * density.density) null else Pile.entries[(p.x / (W / 3)).toInt().coerceIn(0, 2)]
 
-        fun send(ids: Set<Int>, pile: Pile, moved: Offset = Offset.Zero) {
-            val l = lays.filter { it.tile.seq in ids }; if (l.isEmpty()) return
-            val want = LinkedHashMap<FileItem, Pile?>(); l.forEach { want.putAll(s.wishes(it.tile, pile, lib)) }
-            val label = (if (l.size == 1) l[0].file.name else Fmt.count(l.size, "tile")) + " to ${pile.name.lowercase().replaceFirstChar(Char::uppercase)}"
+        fun send(ids: Set<Int>, pile: Pile, moved: Offset = Offset.Zero, around: Boolean = false) {
+            val named = lays.filter { it.tile.seq in ids }; if (named.isEmpty()) return
+            // A crate with something protected in it doesn't go in the bin. Show what's in the way instead.
+            val stuck = if (pile == Pile.BIN && !around) named.filter { it.tile.isCrate && s.guarded(it.tile, lib).isNotEmpty() } else emptyList(); stuck.firstOrNull()?.let { look = Look1(it.tile.seq); picked = emptySet() }; val l = named - stuck.toSet(); if (l.isEmpty()) return
+            val want = LinkedHashMap<FileItem, Pile?>(); l.forEach { want.putAll(s.wishes(it.tile, pile, lib, around)) }
+            val label = (if (l.size == 1) l[0].name else Fmt.count(l.size, "tile")) + " to ${pile.name.lowercase().replaceFirstChar(Char::uppercase)}"
             val done = m.decide(want, label); if (done.isEmpty()) { m.message = m.message ?: "The copy to keep has gone, so nothing was binned."; return }
-            picked = emptySet(); buzz(HapticFeedbackConstants.CONTEXT_CLICK)
+            picked = emptySet(); buzz(HapticFeedbackConstants.CONTEXT_CLICK); l.singleOrNull { it.tile.isCrate }?.let { m.message = "${it.name}: ${Fmt.count(done.size)} ${when (pile) { Pile.KEEP -> "kept."; Pile.BIN -> "on the bin pile. Nothing deleted yet."; Pile.LATER -> "put aside for later." }}" }
             val fx = when (pile) { Pile.KEEP -> Fx.KEEP; Pile.BIN -> Fx.THUNK; Pile.LATER -> Fx.LATER }
             val fly = l.filter { x -> x.tile.ids.any { it in done } }
             if (calm) { m.sound.play(fx); bumps.merge(pile, 1, Int::plus) } else fly.take(MAX_FLYERS - flyers.size).forEachIndexed { i, x -> flyers += Flyer(x, x.centre + moved, pile, i == 0, i * 35) }.also { if (flyers.isEmpty()) m.sound.play(fx) }
         }
         val nowLays by rememberUpdatedState(lays); val nowSend by rememberUpdatedState<(Set<Int>, Pile, Offset) -> Unit> { a, b, o -> send(a, b, o) }
-        fun lookAt(l: Lay) { if (l.tile.isStack) m.sound.play(Fx.FAN); look = Look1(l.tile.seq, l.tile.isStack) }; val nowLook by rememberUpdatedState<(Lay) -> Unit> { lookAt(it) }
+        fun lookAt(l: Lay) { if (l.tile.isStack || l.tile.isCrate) m.sound.play(Fx.FAN); look = Look1(l.tile.seq) }; val nowLook by rememberUpdatedState<(Lay) -> Unit> { lookAt(it) }
         val nowActs = remember { TileActs({ l -> val q = l.tile.seq; picked = if (q in picked) emptySet() else setOf(q) }, { nowLook(it) }, { l, p -> nowSend(setOf(l.tile.seq), p, Offset.Zero) }) }
 
         Box(Modifier.fillMaxSize().pointerInput(W, H) {
@@ -131,10 +142,12 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
                 Box(Modifier.weight(1f).height(44.dp).drawBehind { val e = 3.dp.toPx(); drawRect(c(INK)); drawRect(c(0xFF7D5CAB), Offset(e, e), Size(size.width - 2 * e, size.height - 2 * e)); drawRect(c(LEAF), Offset(e, e), Size((size.width - 2 * e) * progress / 100f, size.height - 2 * e)) }, Alignment.Center) { Box(Modifier.background(c(CREAM)).padding(8.dp, 3.dp)) { T("Floor tidy: $progress%", 18) } }
                 Btn("", "undo", on = m.canUndo, say = "Undo") { m.undo() }
             }
+            if (s.scope.isNotEmpty()) { val (n, b) = remember(lib.files, s.id) { val l = Folders.files(s.scope, lib.files); l.size to l.sumOf { it.size } }
+                Row(Modifier.fillMaxWidth().height(scopeDp - 6.dp).background(c(INK)).padding(3.dp).background(c(LILAC)).padding(8.dp, 1.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Ic("folder", 18.dp); Column(Modifier.weight(1f)) { T("Cleaning: ${Folders.title(s.scope)}", 14, lines = 1); T("${Fmt.count(n)} · ${Fmt.size(b)}", 14, lines = 1) } } }
             val one = lays.singleOrNull { it.tile.seq in picked }
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).block(if (picked.isNotEmpty()) SUN else CREAM).padding(11.dp, 6.dp, 8.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val text = when { m.message != null -> m.message!!
-                    one != null -> if (one.tile.isStack) "${one.files.size} identical copies. Bin keeps one and gives back ${Fmt.size(one.size)}." else "${one.file.name}\n${Fmt.size(one.file.size)} · ${ago(one.file.date)}"
+                    one != null -> if (one.tile.isCrate) "${one.name}\nWhole folder: ${Fmt.count(one.count)} · ${Fmt.size(one.bytes)}" else if (one.tile.isStack) "${one.files.size} identical copies. Bin keeps one and gives back ${Fmt.size(one.size)}." else "${one.file.name}\n${Fmt.size(one.file.size)} · ${ago(one.file.date)}"
                     picked.isNotEmpty() -> "${picked.size} picked up · ${Fmt.size(lays.filter { it.tile.seq in picked }.sumOf { it.size })}. Tap a pile."
                     review.first > 0 -> "Bin pile: ${sizeLine(review.first, review.second, m.totals.used)}"
                     else -> "Tap a file, then a pile. Or drag it. Drag across the rug to grab a patch." }
@@ -147,7 +160,7 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
         banner?.let { w -> Box(Modifier.fillMaxSize().zIndex(8f).then(if (opening) Modifier else Modifier.background(Color(0x992B1D3A)).clickable(remember { MutableInteractionSource() }, null) {}), Alignment.Center) {
             Card(Modifier.widthIn(max = 380.dp).padding(18.dp)) {
                 T("Now: ${w.label}", 27, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().semantics { heading() })
-                T("${Fmt.count(remember(tick) { s.view(lib).open.count { it.wave == w } }, "tile")} in this wave.", 17, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                T("${Fmt.count(remember(tick, w) { s.view(lib).open.count { it.wave == w } }, "tile")} in this wave.", 17, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 if (!opening) { Btn("Keep going", "play", Modifier.fillMaxWidth(), true) { banner = null }; if (review.first > 0) Btn("Review the bin (${review.first})", "bin", Modifier.fillMaxWidth()) { banner = null; nav.go(Route.BIN) }; Btn("Stop here for now", "home", Modifier.fillMaxWidth()) { nav.swap(Route.END) } }
             } } }
         if (menu) Box(Modifier.zIndex(9f)) { Sheet("Paused", { menu = false }) {
@@ -158,15 +171,17 @@ private class Flyer(val lay: Lay, val from: Offset, val pile: Pile, val first: B
             T("Everything is saved as you go. Nothing has left your phone's storage.", 16, 0xFF5B4660) } }
         look?.let { l -> val t = s.tiles.firstOrNull { it.seq == l.seq } ?: run { look = null; return@let }
             /** From the preview: a tile on the rug flies to its pile as usual, one still buried just goes. */
-            fun put(seq: Int, p: Pile) { look = null; if (lays.any { it.tile.seq == seq }) send(setOf(seq), p) else s.tiles.firstOrNull { it.seq == seq }?.let { b -> val f = b.ids.firstNotNullOfOrNull { lib.byId[it] }; if (f != null && m.decide(s.wishes(b, p, lib), "${f.name} to ${p.name.lowercase().replaceFirstChar(Char::uppercase)}").isNotEmpty()) { m.sound.play(when (p) { Pile.KEEP -> Fx.KEEP; Pile.BIN -> Fx.THUNK; Pile.LATER -> Fx.LATER }); bumps.merge(p, 1, Int::plus) } } }
-            Box(Modifier.zIndex(9f)) { if (l.stack) { val copies = t.ids.mapNotNull { m.lib.byId[it] }; var big by remember { mutableStateOf<Int?>(null) }
+            fun put(seq: Int, p: Pile, around: Boolean = false) { look = null; if (lays.any { it.tile.seq == seq }) send(setOf(seq), p, around = around) else s.tiles.firstOrNull { it.seq == seq }?.let { b -> val f = b.ids.firstNotNullOfOrNull { lib.byId[it] }; if (f != null && m.decide(s.wishes(b, p, lib), "${f.name} to ${p.name.lowercase().replaceFirstChar(Char::uppercase)}").isNotEmpty()) { m.sound.play(when (p) { Pile.KEEP -> Fx.KEEP; Pile.BIN -> Fx.THUNK; Pile.LATER -> Fx.LATER }); bumps.merge(p, 1, Int::plus) } } }
+            Box(Modifier.zIndex(9f)) { if (t.isCrate) CrateSheet(t, s, { look = null }) { p, around -> put(t.seq, p, around) } else if (t.isStack) { val copies = t.ids.mapNotNull { m.lib.byId[it] }; var big by remember { mutableStateOf<Int?>(null) }
                     StackSheet(copies, t.keeper, { look = null }, { big = it }) { p -> put(t.seq, p) }; big?.let { n -> Viewer(copies.map { Peek(it, it.id) }, n, { big = null }, null) } }
-                else { val all = remember(l) { val v = s.view(lib); v.open.filter { it.wave == t.wave }.mapNotNull { x -> val f = (x.keeper ?: x.ids.firstOrNull())?.let { lib.byId[it] } ?: x.ids.firstNotNullOfOrNull { lib.byId[it] }; f?.let { Peek(it, "${x.seq}", if (x.isStack) s.openFiles(x, lib).count { o -> o.id != x.keeper } + 1 else 1) } } }
+                else { val all = remember(l) { val v = s.view(lib); v.open.filter { it.wave == t.wave && !it.isCrate }.mapNotNull { x -> val f = (x.keeper ?: x.ids.firstOrNull())?.let { lib.byId[it] } ?: x.ids.firstNotNullOfOrNull { lib.byId[it] }; f?.let { Peek(it, "${x.seq}", if (x.isStack) s.openFiles(x, lib).count { o -> o.id != x.keeper } + 1 else 1) } } }
                     Viewer(all, all.indexOfFirst { it.key == "${l.seq}" }.coerceAtLeast(0), { look = null }) { k, p -> put(k.key.toInt(), p) } } } }
     }
 }
+/** The first word of a folder's name, in the few letters the label can show. */
+private fun crateLabel(path: String) = java.text.Normalizer.normalize(path.substringAfterLast('/'), java.text.Normalizer.Form.NFD).filter { it.code < 0x300 || it.code > 0x36F }.uppercase().split(Regex("[^A-Z0-9]+")).firstOrNull { it.isNotEmpty() }.orEmpty()
 /** Which tile is being looked at. */
-private class Look1(val seq: Int, val stack: Boolean)
+private class Look1(val seq: Int)
 private class TileActs(val pick: (Lay) -> Unit, val look: (Lay) -> Unit, val send: (Lay, Pile) -> Unit)
 /** On its own, so a tile landing redraws the tiles in the air and not the whole floor. */
 @Composable private fun Flying(l: List<Flyer>, one: @Composable (Flyer) -> Unit) { l.toList().forEach { f -> key(f) { one(f) } } }
@@ -183,7 +198,7 @@ private const val MAX_FLYERS = 12
 private fun within(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 else v.coerceIn(lo, hi)
 
 @Composable private fun TileView(l: Lay, on: Boolean, lift: State<Float>, modifier: Modifier) {
-    val m = LocalModel.current; val d = LocalDensity.current; val a = l.art; val img by produceState(m.thumbs.cached(l.file), l.file.stamp) { if (value == null) value = m.thumbs.get(l.file) }
+    val m = LocalModel.current; val d = LocalDensity.current; val a = l.art; val img by produceState(if (l.tile.isCrate) null else m.thumbs.cached(l.file), l.file.stamp) { if (value == null && !l.tile.isCrate) value = m.thumbs.get(l.file) }
     val shade = a.shade.image; val dust = if (l.old && a.ww > 0) a.dust.image else null
     val art = remember(a, l.old) { if (l.old && a.ww == 0) Art.tile(l.file.look(), a.px.w, true, l.file.ext()).px.image else a.px.image }
     Box(modifier.size(with(d) { l.w.toDp() }, with(d) { l.h.toDp() })) {
@@ -197,7 +212,8 @@ private fun within(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 
                 drawImage(i, IntOffset((i.width - sw) / 2, (i.height - sh) / 2), IntSize(sw, sh), IntOffset((a.wx * s).roundToInt(), (a.wy * s).roundToInt()), IntSize(ww.roundToInt(), wh.roundToInt()), filterQuality = FilterQuality.Low) } }
             dust?.let { put(it, 0f, 0f) }
         }
-        if (l.tile.isStack) Badge("×${l.tile.badge}", RED, 0xFFFFFFFF, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp))
+        if (l.tile.isCrate) Badge("%,d".format(l.count), PLUM, 0xFFFFFFFF, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp), "folder")
+        else if (l.tile.isStack) Badge("×${l.tile.badge}", RED, 0xFFFFFFFF, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp))
         else if (l.later > 0) Badge("${l.later}", 0xFF9A72CF, 0xFFFFFFFF, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp), "clock")
     }
 }
@@ -224,7 +240,7 @@ private fun within(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 
 
 @Composable private fun StackSheet(files: List<FileItem>, keeper: String?, close: () -> Unit, see: (Int) -> Unit, to: (Pile) -> Unit) {
     val m = LocalModel.current; val keep = files.firstOrNull { it.id == keeper } ?: files.firstOrNull() ?: return; val sha = m.lib.analysis[keep.id]?.sha256; val extras = files.filter { it.id != keep.id }
-    val why = remember(keep.id) { Duplicates.exact(m.lib).firstOrNull { it.sha256 == sha }?.takeIf { it.keeper.id == keep.id }?.reason ?: KeepReason.CHOSEN }
+    val why = remember(keep.id) { Duplicates.pickKeeper(files, m.lib).let { (best, why) -> if (best.id == keep.id) why else KeepReason.CHOSEN } }
     Sheet("${files.size} identical copies", close) {
         T("${why.text} Bin the rest and get back ${Fmt.size(extras.sumOf { it.size })}.", 18)
         T("Tap a picture to see it full size.", 15, 0xFF5B4660)

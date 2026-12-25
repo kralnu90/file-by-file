@@ -23,7 +23,7 @@ class DecisionBook(initial: Map<String, Decision>, journal: List<UndoStep>, priv
 
     /** Null puts a file back on the floor. Protected files are refused for the bin, whoever asks. */
     fun apply(wanted: Map<FileItem, Pile?>, lib: Library, session: Long, now: Long, label: String): Outcome {
-        val refused = wanted.filter { (f, p) -> p == Pile.BIN && lib.isProtected(f) }.keys.toList()
+        val refused = wanted.filter { (f, p) -> p == Pile.BIN && lib.isProtected(f) }.keys
         val before = LinkedHashMap<String, Decision?>(); val after = LinkedHashMap<String, Decision?>()
         for ((f, p) in wanted) {
             if (f in refused) continue
@@ -37,7 +37,7 @@ class DecisionBook(initial: Map<String, Decision>, journal: List<UndoStep>, priv
             val step = UndoStep((steps.lastOrNull()?.seq ?: 0) + 1, label, before)
             write(after); steps.addLast(step); store.save(after, step)
         }
-        return Outcome(after.keys.toSet(), refused)
+        return Outcome(after.keys.toSet(), refused.toList())
     }
 
     fun undo(): UndoStep? { val s = steps.removeLastOrNull() ?: return null; write(s.before); store.undone(s.before, s); return s }

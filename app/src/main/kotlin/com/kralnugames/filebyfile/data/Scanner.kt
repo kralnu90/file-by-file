@@ -70,10 +70,10 @@ class Scanner(private val ctx: Context) {
     }
 
     /** The current truth about particular files, straight from Android. Missing entries are gone, trashed or out of sight. */
-    fun fresh(files: Collection<FileItem>): Map<String, FileItem> {
-        val out = HashMap<String, FileItem>()
-        files.filter { it.source != Source.DOC }.map { ContentUris.parseId(Uri.parse(it.id)) }.chunked(500).forEach { l -> query("${FileColumns._ID} IN (${l.joinToString(",")})", MediaStore.MATCH_EXCLUDE) {}.forEach { out[it.id] = it } }
-        files.filter { it.source == Source.DOC }.forEach { f -> doc(Uri.parse(f.id))?.let { out[f.id] = it } }
+    fun fresh(files: Collection<FileItem>, /** How many have been asked about so far. */ asked: (Int) -> Unit = {}): Map<String, FileItem> {
+        val out = HashMap<String, FileItem>(); var n = 0
+        files.filter { it.source != Source.DOC }.map { ContentUris.parseId(Uri.parse(it.id)) }.chunked(500).forEach { l -> query("${FileColumns._ID} IN (${l.joinToString(",")})", MediaStore.MATCH_EXCLUDE) {}.forEach { out[it.id] = it }; n += l.size; asked(n) }
+        files.filter { it.source == Source.DOC }.forEach { f -> doc(Uri.parse(f.id))?.let { out[f.id] = it }; n++; if (n % 100 == 0) asked(n) }
         return out
     }
     /** Without all-files access Android won't talk about these at all, which isn't the same as them being gone. */

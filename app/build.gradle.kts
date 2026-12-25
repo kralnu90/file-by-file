@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val versionNameNow = "0.4.0"
+val versionNameNow = "0.5.0"
 
 android {
     namespace = "com.kralnugames.filebyfile"
@@ -13,7 +13,7 @@ android {
         applicationId = "com.kralnugames.filebyfile"
         minSdk = 30 // Android 11: the first version with a real system trash
         targetSdk = 36
-        versionCode = 4
+        versionCode = 5
         versionName = versionNameNow
     }
     // The release key never lives in the repo. It comes from the build machine's environment; see docs/SIGNING.md.
@@ -30,7 +30,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("pictures", layout.buildDirectory.dir("pictures").get().asFile.path); it.maxHeapSize = "2g" } } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("pictures", layout.buildDirectory.dir("pictures").get().asFile.path); it.maxHeapSize = "2g"; it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3) } } }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
     lint { abortOnError = true; checkReleaseBuilds = false; disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi") }
 }

@@ -9,15 +9,19 @@ import com.kralnugames.filebyfile.core.*
 import java.util.concurrent.Executors
 
 data class CachedAnalysis(val quick: String?, val a: Analysis, val looked: Boolean)
-data class SavedSession(val id: Long, val mode: Mode, val started: Long, val ended: Long?, val includeRecent: Boolean, val before: String)
+data class SavedSession(val id: Long, val mode: Mode, val started: Long, val ended: Long?, val includeRecent: Boolean, val before: String, val scope: List<String> = emptyList())
 data class TrashEvent(val at: Long, val session: Long, val count: Int, val size: Long, val permanent: Boolean)
 data class HistoryRow(val session: SavedSession, val kept: Int, val binned: Int, val later: Int, val trashed: Int, val trashedSize: Long, val usedThen: Long)
 
 /** A file that went to the trash: its address then, and where it lived, because Android can give it a new address. */
 data class TrashNote(val id: String, val size: Long, val at: Long, val name: String?, val folder: String?)
 
+/** A lot of files on their way somewhere. Written down before the first one moves, so a move cut short can be accounted for file by file. */
+enum class JobKind { TRASH, DELETE, RESTORE }
+data class MoveJob(val id: Long, val kind: JobKind, val session: Long, val freeBefore: Long, /** True once a file has been seen to arrive. */ val files: List<Pair<FileItem, Boolean>>)
+
 /** Everything the app remembers, on this phone only. All writes go through one queue, in order. */
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 2), DecisionStore {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 3), DecisionStore {
     private val queue = Executors.newSingleThreadExecutor { Thread(it, "db") }
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -29,13 +33,14 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 2), Decisi
         "CREATE INDEX undo_seq ON undo(seq)",
         "CREATE TABLE protect(id TEXT PRIMARY KEY, stamp TEXT, state INT)",
         "CREATE TABLE choice(sha TEXT PRIMARY KEY, id TEXT)",
-        "CREATE TABLE session(id INTEGER PRIMARY KEY, mode INT, started INT, ended INT, recent INT, before TEXT, used INT)",
-        "CREATE TABLE tile(session INT, seq INT, wave INT, ids TEXT, keeper TEXT, slot INT, PRIMARY KEY(session, seq))",
+        "CREATE TABLE session(id INTEGER PRIMARY KEY, mode INT, started INT, ended INT, recent INT, before TEXT, used INT, scope TEXT)",
+        "CREATE TABLE tile(session INT, seq INT, wave INT, ids TEXT, keeper TEXT, slot INT, folder TEXT, PRIMARY KEY(session, seq))",
         "CREATE TABLE tally(session INT, pile INT, id TEXT, PRIMARY KEY(session, id))",
         "CREATE TABLE trashed(id TEXT PRIMARY KEY, size INT, at INT, name TEXT, folder TEXT)",
         "CREATE TABLE event(at INT, session INT, count INT, size INT, permanent INT)",
-    ).forEach(d::execSQL)
-    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) { if (from < 2) listOf("name", "folder").forEach { d.execSQL("ALTER TABLE trashed ADD COLUMN $it TEXT") } }
+    ).plus(NEW_IN_3).forEach(d::execSQL)
+    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) { if (from < 2) listOf("name", "folder").forEach { d.execSQL("ALTER TABLE trashed ADD COLUMN $it TEXT") }
+        if (from < 3) (listOf("ALTER TABLE session ADD COLUMN scope TEXT", "ALTER TABLE tile ADD COLUMN folder TEXT") + NEW_IN_3).forEach(d::execSQL) }
 
     private fun write(block: SQLiteDatabase.() -> Unit) { queue.execute { writableDatabase.run { beginTransaction(); try { block(); setTransactionSuccessful() } finally { endTransaction() } } } }
     /** Waits for everything queued so far to reach the disk. */
@@ -83,21 +88,28 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 2), Decisi
 
     // ---- sessions ----
     fun startSession(s: SavedSession, tiles: List<Tile>, used: Long) = write {
-        execSQL("UPDATE session SET ended=? WHERE ended IS NULL AND mode=?", arrayOf<Any>(s.started, s.mode.ordinal)); execSQL("DELETE FROM tile WHERE session IN (SELECT id FROM session WHERE ended IS NOT NULL)")
-        put("session", "id" to s.id, "mode" to s.mode.ordinal, "started" to s.started, "ended" to null, "recent" to s.includeRecent, "before" to s.before, "used" to used); saveTiles(this, s.id, tiles)
+        execSQL("UPDATE session SET ended=? WHERE ended IS NULL AND mode=?", arrayOf<Any>(s.started, s.mode.ordinal)); listOf("tile", "crate").forEach { execSQL("DELETE FROM $it WHERE session IN (SELECT id FROM session WHERE ended IS NOT NULL)") }
+        put("session", "id" to s.id, "mode" to s.mode.ordinal, "started" to s.started, "ended" to null, "recent" to s.includeRecent, "before" to s.before, "used" to used, "scope" to s.scope.joinToString("\n")); saveTiles(this, s.id, tiles, true)
     }
-    private fun saveTiles(d: SQLiteDatabase, s: Long, tiles: List<Tile>) = tiles.forEach { t -> d.put("tile", "session" to s, "seq" to t.seq, "wave" to t.wave.ordinal, "ids" to t.ids.joinToString("\n"), "keeper" to t.keeper, "slot" to t.slot) }
-    fun moveTiles(s: Long, tiles: List<Tile>) { if (tiles.isNotEmpty()) write { saveTiles(this, s, tiles) } }
+    /** A crate can hold tens of thousands of files, more than fits in one row, so its list is kept in parts and only written when it's [new]. */
+    private fun saveTiles(d: SQLiteDatabase, s: Long, tiles: List<Tile>, new: Boolean) = tiles.forEach { t ->
+        d.put("tile", "session" to s, "seq" to t.seq, "wave" to t.wave.ordinal, "ids" to if (t.isCrate) "" else t.ids.joinToString("\n"), "keeper" to t.keeper, "slot" to t.slot, "folder" to t.folder)
+        if (new && t.isCrate) t.ids.chunked(1000).forEachIndexed { i, l -> d.put("crate", "session" to s, "seq" to t.seq, "part" to i, "ids" to l.joinToString("\n")) } }
+    /** One tile out, others in its place. */
+    fun swapTile(s: Long, seq: Int, tiles: List<Tile>) = write { listOf("tile", "crate").forEach { delete(it, "session=? AND seq=?", arrayOf("$s", "$seq")) }; saveTiles(this, s, tiles, true) }
+    fun moveTiles(s: Long, tiles: List<Tile>) { if (tiles.isNotEmpty()) write { saveTiles(this, s, tiles, false) } }
     fun setBefore(s: Long, before: String) = write { execSQL("UPDATE session SET before=? WHERE id=?", arrayOf<Any>(before, s)) }
-    fun endSession(s: Long, at: Long) = write { execSQL("UPDATE session SET ended=? WHERE id=?", arrayOf<Any>(at, s)); delete("tile", "session=?", arrayOf("$s")) }
-    fun tiles(s: Long) = rows("SELECT seq,wave,ids,keeper,slot FROM tile WHERE session=? ORDER BY seq", "$s") { Tile(getInt(0), Wave.entries[getInt(1)], getString(2).split('\n'), str(3), getInt(4)) }
-    private fun Cursor.session() = SavedSession(getLong(0), Mode.entries[getInt(1)], getLong(2), lng(3), getInt(4) == 1, getString(5))
-    fun openSessions() = rows("SELECT id,mode,started,ended,recent,before FROM session WHERE ended IS NULL ORDER BY id") { session() }
+    fun endSession(s: Long, at: Long) = write { execSQL("UPDATE session SET ended=? WHERE id=?", arrayOf<Any>(at, s)); listOf("tile", "crate").forEach { delete(it, "session=?", arrayOf("$s")) } }
+    fun tiles(s: Long): List<Tile> { val inside = HashMap<Int, ArrayList<String>>(); rows("SELECT seq,ids FROM crate WHERE session=? ORDER BY seq,part", "$s") { inside.getOrPut(getInt(0)) { ArrayList() } += getString(1).split('\n') }
+        return rows("SELECT seq,wave,ids,keeper,slot,folder FROM tile WHERE session=? ORDER BY seq", "$s") { Tile(getInt(0), Wave.entries[getInt(1)], str(5)?.let { inside[getInt(0)].orEmpty() } ?: getString(2).split('\n'), str(3), getInt(4), str(5)) } }
+    private fun Cursor.session() = SavedSession(getLong(0), Mode.entries[getInt(1)], getLong(2), lng(3), getInt(4) == 1, getString(5), str(6)?.takeIf { it.isNotEmpty() || mode() == Mode.FOLDER }?.split('\n').orEmpty())
+    private fun Cursor.mode() = Mode.entries[getInt(1)]
+    fun openSessions() = rows("SELECT id,mode,started,ended,recent,before,scope FROM session WHERE ended IS NULL ORDER BY id") { session() }
     fun lastSessionId() = rows("SELECT IFNULL(MAX(id),0) FROM session") { getLong(0) }.first()
-    fun history() = rows("""SELECT s.id,s.mode,s.started,s.ended,s.recent,s.before,
+    fun history() = rows("""SELECT s.id,s.mode,s.started,s.ended,s.recent,s.before,s.scope,
         (SELECT COUNT(*) FROM tally t WHERE t.session=s.id AND pile=0),(SELECT COUNT(*) FROM tally t WHERE t.session=s.id AND pile=1),(SELECT COUNT(*) FROM tally t WHERE t.session=s.id AND pile=2),
         (SELECT IFNULL(SUM(count),0) FROM event e WHERE e.session=s.id),(SELECT IFNULL(SUM(size),0) FROM event e WHERE e.session=s.id),s.used FROM session s ORDER BY s.id DESC LIMIT 100""") {
-        HistoryRow(session(), getInt(6), getInt(7), getInt(8), getInt(9), getLong(10), getLong(11)) }
+        HistoryRow(session(), getInt(7), getInt(8), getInt(9), getInt(10), getLong(11), getLong(12)) }
 
     // ---- trash log ----
     fun logTrash(e: TrashEvent, files: List<FileItem>) = write { put("event", "at" to e.at, "session" to e.session, "count" to e.count, "size" to e.size, "permanent" to e.permanent); if (!e.permanent) files.forEach { trashedRow(it, e.at) } }
@@ -108,7 +120,20 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "filebyfile.db", null, 2), Decisi
     fun retrash(old: TrashNote, now: FileItem) = write { delete("trashed", "id=?", arrayOf(old.id)); trashedRow(now, old.at) }
     fun untrash(ids: Collection<String>) = write { ids.forEach { delete("trashed", "id=?", arrayOf(it)) } }
 
+    // ---- moves under way ----
+    /** Returns once the whole list is safely on the disk. Nothing may move before that. */
+    fun startJob(kind: JobKind, session: Long, freeBefore: Long, files: List<FileItem>): Long { val id = System.currentTimeMillis()
+        write { put("job", "id" to id, "kind" to kind.ordinal, "session" to session, "free" to freeBefore); files.forEach { f -> put("jobfile", "job" to id, "id" to f.id, "source" to f.source.ordinal, "type" to f.type.ordinal, "name" to f.name, "folder" to f.folder, "size" to f.size, "modified" to f.modified, "done" to 0) } }
+        flush(); return id }
+    fun jobDone(job: Long, ids: Collection<String>) = write { ids.forEach { execSQL("UPDATE jobfile SET done=1 WHERE job=? AND id=?", arrayOf<Any>(job, it)) } }
+    fun endJob(job: Long) = write { delete("job", "id=?", arrayOf("$job")); delete("jobfile", "job=?", arrayOf("$job")) }
+    fun unfinishedJob(): MoveJob? = rows("SELECT id,kind,session,free FROM job ORDER BY id LIMIT 1") { MoveJob(getLong(0), JobKind.entries[getInt(1)], getLong(2), getLong(3), emptyList()) }.firstOrNull()?.let { j ->
+        j.copy(files = rows("SELECT id,source,type,name,folder,size,modified,done FROM jobfile WHERE job=?", "${j.id}") { FileItem(getString(0), Source.entries[getInt(1)], FileType.entries[getInt(2)], getString(3), getString(4), getLong(5), getLong(6)) to (getInt(7) == 1) }) }
+
     // ---- starting over. None of this touches a real file. ----
-    fun resetDecisions() = write { listOf("decision", "undo", "tile", "choice").forEach { delete(it, null, null) }; execSQL("UPDATE session SET ended=started WHERE ended IS NULL") }
-    fun wipe() = write { listOf("file", "analysis", "decision", "undo", "protect", "choice", "session", "tile", "tally", "trashed", "event").forEach { delete(it, null, null) } }
+    fun resetDecisions() = write { listOf("decision", "undo", "tile", "crate", "choice").forEach { delete(it, null, null) }; execSQL("UPDATE session SET ended=started WHERE ended IS NULL") }
+    fun wipe() = write { listOf("file", "analysis", "decision", "undo", "protect", "choice", "session", "tile", "crate", "tally", "trashed", "event", "job", "jobfile").forEach { delete(it, null, null) } }
+
+    private companion object { val NEW_IN_3 = listOf("CREATE TABLE crate(session INT, seq INT, part INT, ids TEXT, PRIMARY KEY(session, seq, part))", "CREATE TABLE job(id INTEGER PRIMARY KEY, kind INT, session INT, free INT)",
+        "CREATE TABLE jobfile(job INT, id TEXT, source INT, type INT, name TEXT, folder TEXT, size INT, modified INT, done INT, PRIMARY KEY(job, id))") }
 }

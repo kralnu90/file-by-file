@@ -134,7 +134,7 @@ class CoreTest {
 
     // ---- sessions ----
     private fun mess(n: Int): Pair<List<FileItem>, Map<String, String>> {
-        val fs = (0 until n).map { i -> when (i % 5) { 0 -> file("d$i", 5000L + i / 10, folder = if (i % 2 == 0) "DCIM/Camera" else "Download"); 1 -> file("s$i", 300 + i.toLong(), folder = "Pictures/Screenshots"); 2 -> file("o$i", 70_000 + i.toLong(), folder = "Download", type = FileType.DOCUMENT)
+        val fs = (0 until n).map { i -> when (i % 5) { 0 -> file("d$i", 500_000L + i / 10, folder = if (i % 2 == 0) "DCIM/Camera" else "Download"); 1 -> file("s$i", 300_000 + i.toLong(), folder = "Pictures/Screenshots"); 2 -> file("o$i", 170_000 + i.toLong(), folder = "Download", type = FileType.DOCUMENT)
             3 -> file("v$i", (120 + i) * MB, type = FileType.VIDEO); else -> file("p$i", 900_000 + i.toLong(), days = if (i % 10 == 4) 3 else 90, fav = i % 45 == 4) } }
         return fs to fs.filter { it.id.startsWith("d") }.associate { it.id to "h${it.size}" }
     }
@@ -160,7 +160,7 @@ class CoreTest {
             if (n % 97 == 0) { val before = s.open(now()).size; book.undo(); assertEquals(before + 1, s.open(now()).size); s.settle(now()); assertTrue(s.onFloor(now()).any { it.seq == t.seq }) }
             if (n % 200 == 0) { val a = s.onFloor(now()); s = Session(9, Mode.BIG, NOW, s.tiles); book = DecisionBook(store.saved, store.steps, store); assertEquals(a, s.onFloor(now())) }
         }
-        assertEquals(100, s.progress(now())); assertEquals(Wave.entries.drop(1), seen.toList()); assertTrue(n >= total)
+        assertEquals(100, s.progress(now())); assertEquals(listOf(Wave.DUPLICATES, Wave.SCREENSHOTS, Wave.DOWNLOADS, Wave.VIDEOS, Wave.REST), seen.toList()); assertTrue(n >= total)
         // whatever was binned, every duplicate group still has a copy outside the bin
         fs.filter { sha[it.id] != null }.groupBy { sha[it.id] }.values.filter { it.size > 1 }.forEach { g -> assertTrue(g.any { store.saved[it.id]?.pile != Pile.BIN }) }
     }

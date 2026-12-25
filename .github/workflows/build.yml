@@ -36,7 +36,7 @@ jobs:
           grep '^uses-permission' perms.txt | grep -vE "'(android\.permission\.($ok)|com\.kralnugames\.filebyfile(\.test)?\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)'" && exit 1 || echo 'Nothing unexpected.'
       - name: The last version, as it was sent out, to compare speed with and update from
         run: |
-          git fetch -q --depth 1 origin c2ffd96514f3063a5d97c2a194f940a5ffe6edc1; git worktree add -q ../last c2ffd96514f3063a5d97c2a194f940a5ffe6edc1
+          git fetch -q --depth 1 origin 0fc4753b716acb39986ef57650f8e5ec3ba2f35c; git worktree add -q ../last 0fc4753b716acb39986ef57650f8e5ec3ba2f35c
           mkdir -p check; (cd ../last && ./gradlew :app:assembleDebug); cp ../last/app/build/outputs/apk/debug/app-debug.apk check/last.apk
           ./gradlew :app:assembleDebug; cp app/build/outputs/apk/debug/app-debug.apk check/debug.apk
       - name: Signed build
@@ -45,11 +45,11 @@ jobs:
           FBF_KEYSTORE_PASSWORD: ${{ secrets.FBF_KEYSTORE_PASSWORD }}
           FBF_KEY_ALIAS: ${{ secrets.FBF_KEY_ALIAS }}
         run: |
-          mkdir -p out; cp app/build/outputs/apk/playtest/app-playtest.apk out/file-by-file-v0.4.0-test.apk
+          mkdir -p out; cp app/build/outputs/apk/playtest/app-playtest.apk out/file-by-file-v0.5.0-test.apk
           if [ -z "$KEY" ]; then echo "::notice::No signing key set, so only the test build was made."; exit 0; fi
           echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
           FBF_KEYSTORE_FILE="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease
-          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.4.0.apk
+          rm -f "$RUNNER_TEMP/release.jks"; cp app/build/outputs/apk/release/app-release.apk out/file-by-file-v0.5.0.apk
       - uses: actions/upload-artifact@v4
         with: { name: file-by-file, path: out/*.apk }
       - name: Release build for the phone test, signed with a key that is thrown away
@@ -83,7 +83,7 @@ jobs:
       matrix:
         api: [30, 33, 34, 36]
         part: ['deny allow dashboard buckets duplicates restore', 'allow quick resume stack finish big', 'allow protect folder pages viewer', 'allow apps unseen everything']
-        include: [{ api: 34, part: 'allow viewer crowd' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume stack finish big' }, { api: 31, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume stack finish big' }, { api: 35, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps unseen everything', release: true }, { api: 34, part: 'allow viewer', release: true }]
+        include: [{ api: 34, part: 'allow viewer crowd' }, { api: 30, part: 'allow aim' }, { api: 31, part: 'allow aim' }, { api: 33, part: 'allow aim' }, { api: 34, part: 'allow aim' }, { api: 35, part: 'allow aim' }, { api: 36, part: 'allow aim' }, { api: 34, part: 'allow flood' }, { api: 36, part: 'allow flood' }, { api: 31, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 31, part: 'allow quick resume stack finish big' }, { api: 31, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'deny allow dashboard buckets duplicates restore apps unseen' }, { api: 35, part: 'allow quick resume stack finish big' }, { api: 35, part: 'allow protect folder pages everything viewer' }, { api: 35, part: 'partial' }, { api: 34, part: 'partial' }, { api: 36, part: 'allow duplicates restore', again: 1 }, { api: 36, part: 'allow duplicates restore', again: 2 }, { api: 36, part: 'partial' }, { api: 34, part: 'allow duplicates restore quick finish folder pages apps unseen everything', release: true }, { api: 34, part: 'allow viewer', release: true }, { api: 34, part: 'allow aim', release: true }]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -104,7 +104,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || contains(matrix.part, 'crowd') && 'FBF_LAST=out/last.apk' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.4.0-test' }}.apk shots setup ${{ matrix.part }} health
+          script: ${{ matrix.release && 'FBF_PACKAGE=com.kralnugames.filebyfile' || contains(matrix.part, 'crowd') && 'FBF_LAST=out/last.apk' || '' }} python3 tests/device_test.py out/${{ matrix.release && 'do-not-install' || 'file-by-file-v0.5.0-test' }}.apk shots setup ${{ matrix.part }} health
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'phone-api${{ matrix.api }}-${{ strategy.job-index }}', path: shots }

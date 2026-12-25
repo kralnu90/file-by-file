@@ -64,7 +64,7 @@ object Icons {
 }
 
 /** What sort of thing a file looks like on the floor. The letter is used in saved before-pictures. */
-enum class Look(val code: Char, val title: String) { PHOTO('p', "Photo"), VIDEO('v', "Video"), BOULDER('b', "Huge video"), SCREENSHOT('s', "Screenshot"), BOX('d', "Document"), AUDIO('a', "Audio") }
+enum class Look(val code: Char, val title: String) { PHOTO('p', "Photo"), VIDEO('v', "Video"), BOULDER('b', "Huge video"), SCREENSHOT('s', "Screenshot"), BOX('d', "Document"), AUDIO('a', "Audio"), CRATE('c', "Folder") }
 
 /** A tile's artwork. Real pictures show through the window at [wx],[wy]. */
 class TileArt(val px: Px, val wx: Int, val wy: Int, val ww: Int, val wh: Int) { 
@@ -87,6 +87,9 @@ object Art {
                 for ((x, y) in listOf(4 to 5, 7 to 2, 2 to 5)) p.rect(n * x / 9, h * y / 9 + 1, 3, 1, 0xFF5F587C); val fw = n * 7 / 10; val fh = h * 5 / 9; val fx = (n - fw) / 2; val fy = h * 2 / 9 + 1; film(p, fx, fy, fw, fh); TileArt(p, fx + 5, fy + 3, fw - 10, fh - 6) }
             Look.BOX -> { val h = n * 9 / 10; val p = Px(n, h); val l = h / 3; p.poly(INK, 3, 0, n - 4, 0, n - 1, l, 0, l); p.poly(0xFFE2B27A, 4, 1, n - 5, 1, n - 3, l - 1, 2, l - 1); p.rect(0, l, n, h - l, INK); p.rect(1, l + 1, n - 2, h - l - 2, 0xFFC98F55); p.rect(1, h - 4, n - 2, 3, 0xFFA66F3D)
                 p.rect(n / 2 - 2, 1, 5, l + 5, 0xFFF0DCB8); p.rect(n / 2 - 2, l, 5, 1, 0xFFC9B48E); val lw = n - 10; p.rect(5, l + 6, lw, h - l - 11, INK); p.rect(6, l + 7, lw - 2, h - l - 13, CREAM); word(p, tag.take(4).uppercase(), n / 2, l + 7 + (h - l - 13 - 5) / 2, PLUM); TileArt(p, 0, 0, 0, 0) }
+            Look.CRATE -> { val h = n * 9 / 10; val p = Px(n, h); val l = h / 3; val ks = listOf(BLUE, SUN, GREEN, RED, LILAC, CREAM); val w = max(4, (n - 8) / 6); for (i in 0..5) { val x = 4 + i * w; val y = 1 + (i * 5 + 2) % 4; p.rect(x, y, w, l + 2, INK); p.rect(x + 1, y + 1, w - 2, l, ks[i]); p.rect(x + 1, y + 1, w - 2, 1, 0xFFFFFFFF) }
+                val b = (h - l) / 3; for (i in 0..2) { val y = l + i * b; val e = if (i == 2) h - y else b + 1; p.rect(0, y, n, e, INK); p.rect(1, y + 1, n - 2, e - 2, WOOD); p.rect(1, y + 1, n - 2, 1, WOODL); p.rect(1, y + e - 2, n - 2, 1, WOODD) }; for (x in listOf(3, n - 5)) for (i in 0..2) p.rect(x, l + i * b + b / 2, 2, 2, INK)
+                if (tag.isNotEmpty()) { val y = l + (h - l) / 2 - 5; p.rect(7, y, n - 14, 11, INK); p.rect(8, y + 1, n - 16, 9, CREAM); word(p, tag.take((n - 18) / 4), n / 2, y + 3, PLUM) }; TileArt(p, 0, 0, 0, 0) }
             Look.AUDIO -> { val h = n * 7 / 10; val p = Px(n, h); p.rrect(0, 0, n, h, 2, INK); p.rrect(1, 1, n - 2, h - 2, 2, 0xFFE67F92); p.rect(1, h - 4, n - 2, 2, 0xFFB9566F); p.rect(4, 3, n - 8, h - 10, CREAM); p.rect(4, 5, n - 8, 2, RED); val cy = h / 2; for (x in listOf(n / 3, n - 1 - n / 3)) { p.ell(x, cy, 4, 4, INK); p.ell(x, cy, 2, 2, 0xFFFFFFFF); p.rect(x, cy, 1, 1, INK) }; TileArt(p, 0, 0, 0, 0) }
         }
         if (dusty && a.ww == 0) dust(a.px)

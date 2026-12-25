@@ -1,6 +1,6 @@
 # NOTES: handover
 
-**Status:** v0.4.0, fourth build: playtest fixes only. Kris used v0.3.0 on a real phone: trash and restore work, and the percentages match Android's own page. The two faults found were a small preview and a floor that could be smoother. **v0.4.0 is tested by robots only so far**; whether it feels smooth is Kris's call. Not announced, not on the hub, not on the Play Store.
+**Status:** v0.5.0, fifth build: aimed tidying and visible bulk moves. Kris moved 30,000 files to the trash with v0.4.0 on a real phone. What was missing: progress, choosing a folder, and a floor not full of tiny files. **v0.5.0 is tested by robots only so far.** Not announced, not on the hub, not on the Play Store.
 
 ## Who worked on it
 - Kris: ideas, design, testing
@@ -20,6 +20,14 @@ A bug here deletes family photos. So:
 - Android can give a file a new address when it rebuilds its list. Trashed files are remembered by folder, name and size too, and a note is only dropped once the file is seen back in place (or after 40 days).
 - Decisions store the file's place, size and date. If any changes, the decision is dropped, so a stale "bin" can't land on a different file.
 - A file seen both through the gallery and through a shared folder is one file (`PathKey`). Otherwise it would look like its own duplicate.
+
+## Folders, crates and big moves
+- `core/Folders.kt`: a crate is one tile for a folder of over 500 files (setting: 200, 500, 1,000 or never), most under 100 KB. Camera and chat folders are never crated, nor are shared shelves like Download itself. The outermost folder that qualifies wins.
+- A crate is a tile, not a shortcut. Binning it writes the same per-file decisions, so the review, the gate and undo work as for single files. A protected file inside stops "Bin whole folder"; "Bin the other N" leaves it where it is.
+- Folder tidy ignores the new-files rule on purpose, because Kris picked the folder. Protected files still stay.
+- Quick Tidy: up to 3 crates (not from a folder with anything new in it), 12 stacks giving back 100 KB or more, 8 Laters, 2 big videos, 14 oldest screenshots, 12 biggest old downloads and documents, then the biggest old files. At most 5 small files. It stops short rather than pad with crumbs.
+- A big move is written down first (`job`, `jobfile`), then done in lots: 100 at a time where Android doesn't ask, 1,000 where it does. Each lot is looked for in the trash before it's counted. If the app dies, `Model.recover` checks every file on the list at the next opening. If Android can't answer, the list is kept and asked about again next time.
+- There's no background service, because that needs a new permission. Leaving the app may pause a move.
 
 ## All-files access
 - Off by default, switched on by hand in Android's settings. Kris approved it after v0.2.0; the first brief had ruled it out. Google reviews it strictly, so think again before any Play Store release.

@@ -69,27 +69,33 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
 // ---------------------------------------------------------------- the bin, reviewed
 @Composable fun BinScreen() {
     val m = LocalModel.current; val nav = LocalNav.current; val lib = m.lib; val r = remember(lib) { TrashGate.review(lib) }; val used = m.totals.used
-    var look by remember { mutableStateOf<FileItem?>(null) }; var forever by remember { mutableStateOf(false) }; var unasked by remember { mutableStateOf(false) }
+    var look by remember { mutableStateOf<FileItem?>(null) }; var forever by remember { mutableStateOf(false) }; var unasked by remember { mutableStateOf(false) }; var opened by remember { mutableStateOf(emptySet<String>()) }
+    /** Which folder line each file is under, for folders that would otherwise fill the page. */
+    val under = remember(r) { val no = r.blocked.toSet(); HashMap<String, String>().apply { Crates.find(r.files.filter { it !in no }, CrateRule.REVIEW).forEach { (d, l) -> l.forEach { put(it.id, d) } } } }; val recent = remember(r) { r.recent.toSet() }
     LaunchedEffect(m.report) { if (m.report != null) nav.swap(Route.REPORT) }
     val takeOut = { f: FileItem -> m.decide(mapOf(f to null), "took ${f.name} out of the bin"); m.message = "Taken out of the bin."; Unit }
     Page("Check the bin", scroll = false, foot = {
         if (r.blocked.isNotEmpty()) T("Take out or unprotect ${Fmt.count(r.blocked.size, "protected file")} before anything can move.", 17, 0xFFA02A42)
-        if (r.media.isNotEmpty()) { Btn("Move ${Fmt.count(r.media.size)} to trash", "bin", Modifier.fillMaxWidth(), true, size = 21, on = r.blocked.isEmpty()) { m.moveBin(r, Way.ASKED, false) }; T("Android will ask you to confirm${if (r.media.size > TrashPlan.BATCH) ", once for every ${TrashPlan.BATCH}" else ""}.", 15, GREY) }
+        if (r.media.isNotEmpty()) { Btn("Move ${Fmt.count(r.media.size)} to trash", "bin", Modifier.fillMaxWidth(), true, size = 21, on = r.blocked.isEmpty()) { m.moveBin(r, Way.ASKED, false) }; T("Android will ask you to confirm${if (r.media.size > TrashPlan.BATCH) ", once for every ${"%,d".format(TrashPlan.BATCH)}" else ""}.", 15, GREY) }
         if (r.unasked.isNotEmpty()) Btn("Move ${Fmt.count(r.unasked.size, "other file")} to trash…", "bin", Modifier.fillMaxWidth(), on = r.blocked.isEmpty()) { unasked = true }
         if (r.permanent.isNotEmpty()) Btn("Delete ${r.permanent.size} for good…", modifier = Modifier.fillMaxWidth(), fill = 0xFFFFB9A8, on = r.blocked.isEmpty()) { forever = true }
         if (r.files.isEmpty()) Btn("Back", modifier = Modifier.fillMaxWidth()) { nav.back() }
     }) {
         LazyVerticalGrid(GridCells.Adaptive(106.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun wide(key: String, content: @Composable () -> Unit) = item(key, { GridItemSpan(maxLineSpan) }) { content() }
-            fun files(tag: String, l: List<FileItem>, note: ((FileItem) -> String?)? = null) = items(l, { tag + it.id }) { f -> Cell(f, null, note?.invoke(f), 0xFFA02A42, "Take out" to { takeOut(f) }, { look = f }) { look = f } }
+            fun files(tag: String, all: List<FileItem>, note: ((FileItem) -> String?)? = null) {
+                val l = all.filter { it.id !in under }; all.filter { it.id in under }.groupBy { under.getValue(it.id) }.forEach { (d, inside) -> val k = tag + d; val new = inside.count { it in recent }; val apps = inside.any { it.mayBelongToAnApp }
+                    wide("f$k") { FolderLine(d, inside, k in opened, listOfNotNull(if (new > 0) "${Fmt.count(new)} new" else null, if (apps) "maybe an app's: $d" else null).joinToString(" · ").ifEmpty { null }, { opened = if (k in opened) opened - k else opened + k }, "Take out" to { m.decide(inside.associateWith { null }, "took ${d.substringAfterLast('/')} out of the bin"); m.message = "Taken out of the bin." }) }
+                    if (k in opened) items(inside, { tag + it.id }, contentType = { "file" }) { f -> Cell(f, null, note?.invoke(f), 0xFFA02A42, "Take out" to { takeOut(f) }, { look = f }) { look = f } } }
+                items(l, { tag + it.id }) { f -> Cell(f, null, note?.invoke(f), 0xFFA02A42, "Take out" to { takeOut(f) }, { look = f }) { look = f } } }
             wide("sum") { if (r.files.isEmpty()) T("The bin's empty. Nothing waiting, nothing deleted.", 19) else Card { T(sizeLine(r.files.size, r.size, used), 21); val t = r.media + r.unasked; if (t.isNotEmpty()) T("${Fmt.count(t.size)} (${Fmt.size(t.sumOf { it.size })}) go to Android's trash, where you can still get them back for about 30 days. The space returns when the trash empties.", 16)
                 if (r.largest.isNotEmpty()) T("Biggest: " + r.largest.joinToString(", ") { "${it.name} (${Fmt.size(it.size)})" }, 15, GREY) } }
             if (r.blocked.isNotEmpty()) { wide("b") { H("Protected, so blocked") }; files("b", r.blocked) { "Protected" } }
             if (r.lastCopies.isNotEmpty()) wide("l") { Card(fill = 0xFFFFD9CC) { T("Every copy is in here", 19); T("For ${r.lastCopies.map { it.name }.distinct().take(3).joinToString(", ")}${if (r.lastCopies.size > 3) " and more" else ""}, all the identical copies are on the bin pile. Take one out if you want to keep it.", 16) } }
             if (r.recent.isNotEmpty()) wide("n") { Card(fill = 0xFFFFD9CC) { T("${Fmt.count(r.recent.size, "file")} from the last ${m.settings.recentDays} days", 19); T("Marked \"new\" below. Just checking you meant it.", 16) } }
-            val rest = r.media.filter { it !in r.blocked }; val new = r.recent.toSet(); if (rest.isNotEmpty()) { wide("m") { H("Going to the trash") }; files("m", rest) { if (it in new) "new" else null } }
-            val other = r.unasked.filter { it !in r.blocked }; if (other.isNotEmpty()) { wide("o") { Column { H("Other files, going to the trash"); T("Android doesn't ask about these, so File by File asks you itself.", 16, GREY) } }; files("o", other) { if (it.mayBelongToAnApp) "maybe an app's: ${it.folder.ifEmpty { "main storage" }}" else if (it in new) "new" else null } }
-            val docs = r.permanent.filter { it !in r.blocked }; if (docs.isNotEmpty()) { wide("d") { Column { H("Permanent delete"); T("These are in folders you shared. Android has no trash for them, so they can't be brought back.", 16, 0xFFA02A42) } }; files("d", docs) { "permanent delete" } }
+            val stop = r.blocked.toSet(); val rest = r.media.filter { it !in stop }; val new = recent; if (rest.isNotEmpty()) { wide("m") { H("Going to the trash") }; files("m", rest) { if (it in new) "new" else null } }
+            val other = r.unasked.filter { it !in stop }; if (other.isNotEmpty()) { wide("o") { Column { H("Other files, going to the trash"); T("Android doesn't ask about these, so File by File asks you itself.", 16, GREY) } }; files("o", other) { if (it.mayBelongToAnApp) "maybe an app's: ${it.folder.ifEmpty { "main storage" }}" else if (it in new) "new" else null } }
+            val docs = r.permanent.filter { it !in stop }; if (docs.isNotEmpty()) { wide("d") { Column { H("Permanent delete"); T("These are in folders you shared. Android has no trash for them, so they can't be brought back.", 16, 0xFFA02A42) } }; files("d", docs) { "permanent delete" } }
         }
     }
     look?.let { f -> Viewing(r.blocked + (r.media + r.unasked + r.permanent).filter { it !in r.blocked }, f, { look = null }) { x, p -> look = null; if (p != Pile.BIN) { m.decide(mapOf(x to p), "took ${x.name} out of the bin"); m.message = if (p == Pile.KEEP) "Out of the bin and kept." else "Out of the bin, put aside for later." } } }
@@ -97,7 +103,7 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
         T("${Fmt.count(r.unasked.size)}, ${Fmt.size(r.unasked.sumOf { it.size })}. You can put them back for about 30 days, from \"In the trash\" here.", 19); r.unasked.take(8).forEach { T("• ${it.name}", 16, GREY, lines = 1) }; if (r.unasked.size > 8) T("…and ${r.unasked.size - 8} more.", 16, GREY)
         if (apps > 0) T("${Fmt.count(apps)} outside Download and Documents. An app might need ${if (apps == 1) "it" else "them"}, so only go on if you know what ${if (apps == 1) "it is" else "they are"}.", 16, 0xFFA02A42)
         T("Android won't ask again for these. This is the last question.", 16); Toggle("I've checked them", null, yes) { yes = it }
-        Btn("Move ${r.unasked.size} to trash", "bin", Modifier.fillMaxWidth(), true, on = yes) { unasked = false; m.moveBin(r, Way.UNASKED, yes) }; Btn("No, leave them", modifier = Modifier.fillMaxWidth()) { unasked = false } } }
+        Btn("Move ${"%,d".format(r.unasked.size)} to trash", "bin", Modifier.fillMaxWidth(), true, on = yes) { unasked = false; m.moveBin(r, Way.UNASKED, yes) }; Btn("No, leave them", modifier = Modifier.fillMaxWidth()) { unasked = false } } }
     if (forever) { var yes by remember { mutableStateOf(false) }; Sheet("Delete for good?", { forever = false }) {
         T("${Fmt.count(r.permanent.size)}, ${Fmt.size(r.permanent.sumOf { it.size })}. These don't go to the trash. There's no undo.", 19); r.permanent.take(8).forEach { T("• ${it.name}", 16, GREY, lines = 1) }; if (r.permanent.size > 8) T("…and ${r.permanent.size - 8} more.", 16, GREY)
         Toggle("I understand they can't be recovered", null, yes) { yes = it }
@@ -106,13 +112,16 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
 
 @Composable fun Report() {
     val m = LocalModel.current; val nav = LocalNav.current; val r = remember { m.report } ?: run { LaunchedEffect(Unit) { nav.back() }; return }; LaunchedEffect(Unit) { m.report = null }
-    val gone = r.moved.size + r.deleted.size; val size = r.moved.sumOf { it.size }; val more = m.lib.bin.size
-    Page(if (gone == 0) "Nothing moved" else "Done", { nav.back() }) {
+    val gone = r.moved.size + r.deleted.size + r.restored.size; val time = r.took / 1000; val size = r.moved.sumOf { it.size }; val more = m.lib.bin.size
+    Page(if (r.cutShort) "Where it got to" else if (gone == 0) "Nothing moved" else "Done", { nav.back() }) {
+        if (r.cutShort) T("File by File was closed partway through a big move last time. It has now checked every file on the list.", 19)
+        if (r.restored.isNotEmpty()) Card(fill = LEAF) { T("${Fmt.count(r.restored.size)} put back", 24); T("${Fmt.size(r.restored.sumOf { it.size })}, back where they were. Checked with Android, one by one.", 16) }
         if (r.saidNo) T("You said no to Android, so ${if (gone == 0) "every file is" else "the rest are"} exactly where ${if (gone == 0) "it was" else "they were"}.", 19)
-        if (r.moved.isNotEmpty()) Card(fill = LEAF) { T("${Fmt.count(r.moved.size)} moved to trash", 24); T("Checked with Android, one by one.", 16)
+        if (r.moved.isNotEmpty()) Card(fill = LEAF) { T("${Fmt.count(r.moved.size)} moved to trash", 24); T("Checked with Android, one by one.${if (time >= 5) " It took ${if (time < 90) "$time seconds" else "${(time + 30) / 60} minutes"}." else ""}", 16)
             T("${Fmt.size(size)} is in the trash, ${Fmt.pct(size, m.totals.used)} of used space. It still takes up room until the trash empties, about 30 days from now.", 17) }
         if (r.deleted.isNotEmpty()) Card(fill = LEAF) { T("${Fmt.count(r.deleted.size)} deleted for good", 22); T("Free space went from ${Fmt.size(r.freeBefore)} to ${Fmt.size(r.freeAfter)}, measured.", 17) }
-        if (r.failed.isNotEmpty()) Card(fill = 0xFFFFD9CC) { T("${Fmt.count(r.failed.size)} could not be moved", 20); r.failed.groupBy { it.why }.forEach { (why, l) -> T("$why (${l.size})", 16); l.take(4).forEach { T("• ${it.file.name}", 15, GREY, lines = 1) } } }
+        if (r.untouched > 0) Card(fill = SUN) { T("${Fmt.count(r.untouched)} not moved", 20); T(if (r.cutShort) "Still where they were when it was cut short." else "It stopped before getting to these, so they're exactly where they were.", 16) }
+        if (r.failed.isNotEmpty()) Card(fill = 0xFFFFD9CC) { T(if (r.cutShort) "${Fmt.count(r.failed.size)} not accounted for" else "${Fmt.count(r.failed.size)} could not be moved", 20); r.failed.groupBy { it.why }.forEach { (why, l) -> T("$why (${l.size})", 16); l.take(4).forEach { T("• ${it.file.name}", 15, GREY, lines = 1) } } }
         if (r.moved.isNotEmpty()) Card { T("Want the space back now?", 19); T("Android has no shared \"open trash\" button. Your gallery or files app usually has a Trash or Bin page where you can empty it. File by File only ever moves things in, or puts them back.", 16); Btn("See what's in the trash", "bin", Modifier.fillMaxWidth()) { nav.go(Route.TRASH) } }
         if (more > 0) Btn("Bin pile: $more still waiting", "bin", Modifier.fillMaxWidth()) { nav.swap(Route.BIN) }
         Btn(if (m.current != null) "Carry on" else "Home", if (m.current != null) "play" else "home", Modifier.fillMaxWidth(), true) { if (m.current != null) nav.back() else nav.home() }
@@ -120,11 +129,15 @@ private fun icon(k: BucketKind) = when (k) { BucketKind.EXACT, BucketKind.SIMILA
 }
 
 @Composable fun TrashScreen() {
-    val m = LocalModel.current; LaunchedEffect(Unit) { m.refreshTrash() }; var ticks by remember { mutableStateOf(emptySet<String>()) }; val t = m.trash; val sel = t.filter { it.first.id in ticks }.map { it.first }
-    Page("In the trash", scroll = false, foot = if (t.isEmpty()) null else ({ T(if (sel.isEmpty()) "Tick any you want back" else "${Fmt.count(sel.size)} · ${Fmt.size(sel.sumOf { it.size })}", 17); Btn("Put ${if (sel.isEmpty()) "them" else "${sel.size}"} back", "undo", Modifier.fillMaxWidth(), on = sel.isNotEmpty(), fill = LEAF) { m.restore(sel); ticks = emptySet() } })) {
+    val m = LocalModel.current; val nav = LocalNav.current; LaunchedEffect(Unit) { m.refreshTrash() }; LaunchedEffect(m.report) { if (m.report != null) nav.go(Route.REPORT) }; var ticks by remember { mutableStateOf(emptySet<String>()) }; val t = m.trash; val sel = remember(t, ticks) { t.filter { it.first.id in ticks }.map { it.first } }; var opened by remember { mutableStateOf(emptySet<String>()) }
+    val under = remember(t) { Crates.find(t.map { it.first }, CrateRule.REVIEW) }; val single = remember(under) { val u = under.values.flatMapTo(HashSet()) { l -> l.map { it.id } }; t.filter { it.first.id !in u } }; val until = remember(t) { t.associate { it.first.id to it.second } }
+    Page("In the trash", scroll = false, foot = if (t.isEmpty()) null else ({ T(if (sel.isEmpty()) "Tick any you want back" else "${Fmt.count(sel.size)} · ${Fmt.size(sel.sumOf { it.size })}", 17); Btn("Put ${if (sel.isEmpty()) "them" else "%,d".format(sel.size)} back", "undo", Modifier.fillMaxWidth(), on = sel.isNotEmpty(), fill = LEAF) { m.restore(sel); ticks = emptySet() } })) {
         LazyVerticalGrid(GridCells.Adaptive(106.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item("top", { GridItemSpan(maxLineSpan) }) { T(if (t.isEmpty()) "Nothing File by File trashed is still in Android's trash." else "${Fmt.count(t.size)}, ${Fmt.size(t.sumOf { it.first.size })}, put here by File by File and still taking up space. To empty the trash now, use your gallery or files app.", 17) }
-            items(t, { it.first.id }) { (f, until) -> val d = ((until - System.currentTimeMillis()) / DAY_MS).toInt().coerceAtLeast(0); Cell(f, f.id in ticks, if (until > 0) "Goes in ${Fmt.count(d, "day")}" else null, look = {}) { ticks = if (f.id in ticks) ticks - f.id else ticks + f.id } } } }
+            fun cells(l: List<FileItem>) = items(l, { it.id }, contentType = { "file" }) { f -> val end = until[f.id] ?: 0; val d = ((end - System.currentTimeMillis()) / DAY_MS).toInt().coerceAtLeast(0); Cell(f, f.id in ticks, if (end > 0) "Goes in ${Fmt.count(d, "day")}" else null, look = {}) { ticks = if (f.id in ticks) ticks - f.id else ticks + f.id } }
+            if (t.size > 1) item("all", { GridItemSpan(maxLineSpan) }) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Tick all ${"%,d".format(t.size)}", modifier = Modifier.weight(1f), size = 16) { ticks = t.mapTo(HashSet()) { it.first.id } }; Btn("Tick none", modifier = Modifier.weight(1f), size = 16) { ticks = emptySet() } } }
+            under.forEach { (d, l) -> val on = l.all { it.id in ticks }; item("f$d", { GridItemSpan(maxLineSpan) }) { FolderLine(d, l, d in opened, null, { opened = if (d in opened) opened - d else opened + d }, (if (on) "Untick folder" else "Tick folder") to { ticks = if (on) ticks - l.mapTo(HashSet()) { it.id } else ticks + l.map { it.id } }, on) }; if (d in opened) cells(l) }
+            cells(single.map { it.first }) } }
 }
 
 @Composable fun ProtectedScreen() {

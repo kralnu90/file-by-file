@@ -19,7 +19,10 @@ data class BinReview(
 class TrashPlan internal constructor(val files: List<FileItem>, val way: Way) {
     val permanent get() = way == Way.FOR_GOOD
     /** Android passes the list between apps in one parcel with a size limit, so very large bins need more than one confirmation. */
-    val batches: List<List<FileItem>> get() = files.chunked(BATCH)
+    val batches: List<List<FileItem>> by lazy { files.chunked(BATCH) }
+    private val allowed by lazy { files.toHashSet() }
+    /** Asked before every single move, so it can't mean reading the whole list each time. */
+    operator fun contains(f: FileItem) = f in allowed
     companion object { const val BATCH = 1000 }
 }
 

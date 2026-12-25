@@ -24,7 +24,7 @@ class Mover(ctx: Context) {
     }
 
     /** Android's own trash, for files it won't ask about. The plan can only exist after the app's own separate yes. Says nothing about success: look afterwards. */
-    fun trashUnasked(plan: TrashPlan, f: FileItem) { check(plan.way == Way.UNASKED && f in plan.files && f.source == Source.FILE); setTrashed(f, true) }
+    fun trashUnasked(plan: TrashPlan, f: FileItem) { check(plan.way == Way.UNASKED && f in plan && f.source == Source.FILE); setTrashed(f, true) }
     fun restoreUnasked(f: FileItem) { check(f.source == Source.FILE); setTrashed(f, false) }
     private fun setTrashed(f: FileItem, on: Boolean) {
         val how = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
@@ -36,7 +36,7 @@ class Mover(ctx: Context) {
 
     /** Picked folders have no trash, so this is for good. The plan can only exist after its own separate yes. */
     fun deleteForGood(plan: TrashPlan, f: FileItem): Boolean {
-        check(plan.way == Way.FOR_GOOD && f in plan.files && f.source == Source.DOC)
+        check(plan.way == Way.FOR_GOOD && f in plan && f.source == Source.DOC)
         return try { DocumentsContract.deleteDocument(cr, Uri.parse(f.id)) } catch (e: Exception) { false }
     }
 }

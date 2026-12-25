@@ -98,7 +98,7 @@ fun ago(t: Long, now: Long = System.currentTimeMillis()): String { val d = (now 
 private var dates: Pair<java.util.Locale, java.text.DateFormat>? = null
 fun day(t: Long): String { if (t <= 0) return "unknown"; val l = java.util.Locale.getDefault(); val d = dates?.takeIf { it.first == l } ?: (l to java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, l)).also { dates = it }; return d.second.format(java.util.Date(t)) }
 
-enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, APPS, MORE, HOW, NEWS, CREDITS, PRIVACY, ABOUT }
+enum class Route { HOME, FLOOR, END, SPACE, BUCKETS, BUCKET, BIN, REPORT, TRASH, HISTORY, SETTINGS, SIGHT, PROTECTED, APPS, MORE, HOW, NEWS, CREDITS, PRIVACY, ABOUT, FOLDERS }
 class Nav { private val stack = mutableStateListOf(Route.HOME); var arg by mutableStateOf(""); val now get() = stack.last(); val deep get() = stack.size > 1
     fun go(r: Route, a: String = arg) { arg = a; stack.remove(r); stack += r }
     fun back() { if (deep) stack.removeAt(stack.lastIndex) }
