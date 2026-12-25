@@ -32,6 +32,8 @@ class Analyser(private val ctx: Context, private val db: Db) {
     }
 
     fun toHash(files: List<FileItem>) = Duplicates.hashCandidates(files).filter { cache[it.stamp]?.a?.sha256 == null }
+    /** Asked each time the app is opened, so a phone where nothing has changed isn't listed all over again. */
+    fun unfinished(files: List<FileItem>) = toLook(files).isNotEmpty() || Duplicates.stillToRead(files, { cache[it.stamp]?.quick }, { cache[it.stamp]?.a?.sha256 })
     /** Reads the ends of each candidate first; only files whose ends match too are read all the way through. */
     suspend fun hash(files: List<FileItem>, step: suspend (Int, Int) -> Unit) {
         val todo = toHash(files); val pool = Duplicates.hashCandidates(files); var n = 0

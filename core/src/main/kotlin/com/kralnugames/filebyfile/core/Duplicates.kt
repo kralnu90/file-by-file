@@ -14,6 +14,14 @@ data class DuplicateGroup(val sha256: String, val files: List<FileItem>, val kee
 data class SimilarGroup(val files: List<FileItem>) { val size: Long get() = files.sumOf { it.size } }
 
 object Duplicates {
+    /**
+     * Whether any file still has to be read. Most files of equal size turn out to differ at the ends, so they never need a full read:
+     * they are finished, not waiting. [quick] is what's known of a file's ends, [sha] of all of it.
+     */
+    fun stillToRead(files: List<FileItem>, quick: (FileItem) -> String?, sha: (FileItem) -> String?): Boolean {
+        val pool = hashCandidates(files).map { Triple(it, quick(it), sha(it)) }
+        return pool.any { it.second == null && it.third == null } || pool.filter { it.second != null && it.second != "unreadable" }.groupBy { it.first.size to it.second }.values.any { g -> g.size > 1 && g.any { it.third == null } }
+    }
     /** Only files that share an exact size with another file need reading. Empty files are junk, not duplicates. */
     fun hashCandidates(files: List<FileItem>): List<FileItem> =
         files.filter { it.size > 0 && it.key != null }.groupBy { it.size }.values.filter { it.size > 1 }.flatten()

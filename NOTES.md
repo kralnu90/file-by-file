@@ -55,6 +55,7 @@ A bug here deletes family photos. So:
 - Shadows and stack edges were redrawn pixel by pixel for each tile, on the main thread. They're now made once per kind of tile (`TileArt`).
 - Picking up, dragging or landing one tile recomposed the whole floor. `FloorTile` and `Flying` keep that to themselves, and `Lay`s are reused when nothing about them changed.
 - The whole room was repainted on the main thread at every tenth tidied. Now it's painted aside and swapped in.
+- Every opening listed every file again, with the tidy buttons greyed out meanwhile, because same-size files whose ends differ were never counted as finished. `Duplicates.stillToRead` knows better.
 - While scanning, the library was rebuilt on the main thread every few seconds. Now it's worked out aside (`rebuildAside`), and not at all mid-tidy until a stage ends.
 
 ## Decisions worth knowing

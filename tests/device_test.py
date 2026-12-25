@@ -309,13 +309,17 @@ def crowd():
     ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); looked=lambda: int(mine('select count(*) from analysis where looked=1') or 0); left=looked(); a=time.time()
     while looked()<=left and time.time()-a<90: time.sleep(.5)
     print(f'     duplicate check of 1200 same-size candidates: {time.time()-a:.0f}s'); left=looked(); a=time.time(); time.sleep(12); print(f'     lookalike check: {(looked()-left)/(time.time()-a):.0f} photos a second on this emulator')
-    wait('Checking for|Looking (around|for)',150,gone=True); measure('v0.4.0, new')
+    wait('Checking for|Looking (around|for)',150,gone=True); 
+    stop(); sh('logcat -c'); app(); x=[any('Looking around' in t for t in texts()) for _ in range(3)]; ok(not any(x),f'opening it again with nothing changed does not list everything again: {x}'); measure('v0.4.0, new')
     was=os.environ.get('FBF_LAST')
     if not was: return
     # The same phone, the same files: the last version as Kris had it, then this one put on over the top.
     stop(); adb('uninstall',PKG); ok('Success' in adb('install',was),'the last version installs'); allow(); wait('Checking for|Looking (around|for)',170,gone=True); measure('v0.3.0, as it was sent out')
     d=lambda: mine('select count(*),sum(pile) from decision'); k=d(); stop(); ok('Success' in adb('install','-r',str(pathlib.Path(was).with_name('debug.apk'))),'this version goes on over the last one'); app(); ok(d()==k and bool(wait('Carry on Big Mess',10)),f'every choice still there: {k}'); wait('Checking for|Looking (around|for)',90,gone=True); measure('v0.4.0, but still a debug build')
     stop(); adb('install','-r',APK); app(); wait('Checking for|Looking (around|for)',90,gone=True); measure('v0.4.0, as it is sent out')
+def listed_():
+    """The tidy buttons wait while files are being listed, so do the same, and say so if it was needed."""
+    if wait('Looking around',1): t=time.time(); wait('Looking around',60,gone=True); print(f'     was listing files on opening, for {time.time()-t:.0f}s more')
 def measure(name):
     """How long the app's own thread spends on each frame, and how long frames take altogether. This phone draws in software, so only compare one line with another."""
     got={}; w,h=size()
@@ -335,10 +339,12 @@ def measure(name):
         t=tiles(); ok(0<len(t)<=54,f'{n}: {len(t)} tiles drawn of {mine("select count(*) from tile where session=(select max(session) from tile)")} in the newest tidy'); q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(t,min(6,len(t)))]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
         part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i%2*2]))])
     import random
-    app(); print('     home offers:',[t for t in texts() if 'Quick Tidy' in t or 'Big Mess' in t]); tap('Quick Tidy'); time.sleep(4)
+    app(); listed_(); print('     home offers:',[t for t in texts() if 'Quick Tidy' in t or 'Big Mess' in t]); tap('Quick Tidy'); time.sleep(4)
     if not tiles(): # the last measuring cleared that floor and was shut on its end page, so that's where it carries on. Anything else is a fault.
         x=texts(); ok('All clear!' in x and mine("select count(*) from tile t join session s on s.id=t.session where s.mode=0 and s.ended is null and not exists (select 1 from decision d where instr(t.ids,d.id)>0)")=='0',f'an empty floor only because it was all tidied: {x[:6]}'); scroll(); tap('^Home$'); time.sleep(1); tap('^Quick Tidy$'); time.sleep(4)
-    shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
+    elif len(tiles())<30: # mostly tidied by the last measuring, so start a fresh one of the same size
+        tap('^Menu$'); tap('^Finish'); time.sleep(3); scroll(); tap('^Home$'); time.sleep(1); tap('^Quick Tidy$'); time.sleep(4)
+    shot('crowd-floor'); floor('Quick Tidy'); app(); listed_(); tap('Big Mess'); time.sleep(1)
     if last('^Start$'): ltap('^Include the last'); shot('crowd-big-start'); ltap('^Start$') # the crowd arrived today, so without this Big Mess would leave it out
     time.sleep(5)
     for _ in range(12): # the first wave is only the few duplicates, so clear it to reach a full floor
@@ -347,6 +353,7 @@ def measure(name):
         swipe((90,int(h*.21)),(w-90,int(h*.80)),700); time.sleep(1)
         if wait('picked up|^Look$',3): xy(pile('Keep')); time.sleep(1.6)
         if wait('^Keep going$',2): tap('^Keep going$'); time.sleep(2)
+    if not tiles(): print('     no tiles; the screen says:',texts()[:20])
     k=int(mine('select count(*) from tile')); ok(k>6000,f'Big Mess holds {k} tiles'); shot('crowd-big'); floor('Big Mess'); app(); tap('^Buckets$'); scroll_to('^Screenshots older than a year$|^Exact duplicates$'); tap('^Exact duplicates$'); time.sleep(2); part('Scrolling a bucket',[lambda i=i: swipe((w//2,int(h*.75)),(w//2,int(h*.25)),200) for i in range(7)])
     print(f'  == {name}'); pc=lambda l,p: sorted(l)[min(len(l)-1,int(len(l)*p))]
     for n,f in got.items():

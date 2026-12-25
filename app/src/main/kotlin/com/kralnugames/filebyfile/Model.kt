@@ -119,7 +119,8 @@ class Model(private val app: Application) {
         if (!s.anything) { if (lib.files.isNotEmpty() && moved) rebuild(emptyList()); return }
         if (scanJob?.isActive == true && !moved) return
         if (scan.stopped && !moved && scan.at > 0) return
-        scope.launch { val g = withContext(Dispatchers.IO) { scanner.generation() }; if (moved || scan.at == 0L || g != prefs.getString("generation", "") || s.folders.isNotEmpty() || analyser.toHash(lib.files).isNotEmpty() || analyser.toLook(lib.files).isNotEmpty()) startScan() }
+        val files = lib.files
+        scope.launch { val g = withContext(Dispatchers.IO) { scanner.generation() }; if (moved || scan.at == 0L || g != prefs.getString("generation", "") || s.folders.isNotEmpty() || withContext(Dispatchers.Default) { analyser.unfinished(files) }) startScan() }
     }
 
     // ---- scanning ----

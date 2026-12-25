@@ -247,4 +247,9 @@ class CoreTest {
         fun b(all: Boolean, l: List<FileItem>) = Buckets.all(lib(l), everything = all).first { it.id == "documents" }
         for (l in listOf(listOf(d), emptyList())) { assertFalse((b(true, l).hint + b(true, l).emptyText).contains("shared")); assertTrue(b(false, l).hint.contains("shared") && b(false, l).emptyText.contains("shared")) }
     }
+    @Test fun filesThatOnlyShareASizeAreFinishedOnceTheirEndsAreRead() {
+        val a = file("a"); val b = file("b"); val c = file("c", 5); fun left(q: Map<String, String>, h: Map<String, String> = emptyMap()) = Duplicates.stillToRead(listOf(a, b, c), { q[it.id] }, { h[it.id] })
+        assertTrue("nothing read yet", left(emptyMap())); assertTrue("one half read", left(mapOf("a" to "x"))); assertFalse("same size, different ends: done", left(mapOf("a" to "x", "b" to "y")))
+        assertTrue("same ends: read them fully", left(mapOf("a" to "x", "b" to "x"))); assertTrue(left(mapOf("a" to "x", "b" to "x"), mapOf("a" to "h"))); assertFalse(left(mapOf("a" to "x", "b" to "x"), mapOf("a" to "h", "b" to "h"))); assertFalse("can't be read: don't try forever", left(mapOf("a" to "unreadable", "b" to "unreadable")))
+    }
 }
