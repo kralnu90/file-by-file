@@ -246,36 +246,42 @@ def middle(a): h,w=a.shape[:2]; return a[int(h*.3):int(h*.65),int(w*.1):int(w*.9
 def secs(rx): m=last(rx); return sum(int(v)*60**i for i,v in enumerate(reversed(re.findall(r'\d+',m[0])))) if m else None
 def viewer():
     """The full-screen preview, with files that really open."""
-    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE allow'); app(); wait('Checking for|Looking (around|for)',90,gone=True)
+    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE allow')
+    try: preview()
+    finally: sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE default'); app(); wait('Checking for|Looking (around|for)',60,gone=True)
+def preview():
+    app(); wait('Checking for|Looking (around|for)',90,gone=True)
     def bucket(): app(); tap('^Buckets$'); scroll_to('^Old downloads$'); tap('^Old downloads$'); time.sleep(1.5)
-    def open_(n): m=scroll_to('^'+re.escape(n)+'$'); ok(bool(m),f'{n} is in the bucket'); hold((mid(m[1])[0],m[1][1]-120)); return bool(m)
+    def open_(n): m=scroll_to('^'+re.escape(n)+'$'); ok(bool(m),f'{n} is in the bucket'); hold((mid(m[1])[0],m[1][1]-45)); return bool(m)
     w,h=size(); bucket()
     if open_('wide_view.jpg'):
         t=time.time(); time.sleep(1.5); m=last(r'^\d+ of \d+$'); shot('viewer-photo'); a=look(); ok(bool(m) and bool(last('^wide_view.jpg$')),f'photo fills the screen, with its place: {m and m[0]}'); ok(middle(a).std()>20,'and the picture is really there')
         for _ in range(4):
-            sh(f'input tap {w//2} {h//2} & input tap {w//2} {h//2}; wait'); time.sleep(1.2); b=look(); z=abs(middle(a)-middle(b)).mean()
-            if z>8: break
-        ok(z>8,f'double tap zooms in (picture changed by {z:.0f})'); shot('viewer-zoomed'); sh(f'input swipe {w//2} {h//2} {w//4} {h//2-200} 500'); time.sleep(.8); c=look(); n=last(r'^\d+ of \d+$'); ok(abs(middle(b)-middle(c)).mean()>4 and n and n[0]==m[0],'dragging while zoomed moves the picture, not to the next file'); back()
+            sh(f'input tap {w//2} {h//2}; input tap {w//2} {h//2}'); time.sleep(1.2); b=look(); z=abs(middle(a)-middle(b)).mean()
+            if z>8 and last(r'^\d+ of \d+$'): break
+            print(f'     double tap not taken as one: changed by {z:.0f}'); back(); open_('wide_view.jpg'); time.sleep(1.5); a=look()
+        ok(z>8 and bool(last(r'^\d+ of \d+$')),f'double tap zooms in (picture changed by {z:.0f})'); shot('viewer-zoomed'); sh(f'input swipe {w//2} {h//2} {w//4} {h//2-200} 500'); time.sleep(.8); c=look(); n=last(r'^\d+ of \d+$'); v=abs(middle(b)-middle(c)).mean(); ok(v>4 and n and n[0]==m[0],f'dragging while zoomed moves the picture (changed by {v:.0f}), not to the next file: {n and n[0]}'); back()
         ok(bool(wait('^Old downloads$',5)) and not last(r'^\d+ of \d+$'),'Back goes to the bucket'); open_('wide_view.jpg'); m=last(r'^\d+ of \d+$'); sh(f'input swipe {int(w*.8)} {h//2} {int(w*.2)} {h//2} 250'); time.sleep(1.5); n=last(r'^\d+ of \d+$'); at=lambda x:int(x[0].split()[0]); ok(n and at(n)==at(m)+1 or at(m)==int(m[0].split()[2]),f'swipe: from {m[0]} to {n and n[0]}')
         sh(f'input swipe {int(w*.2)} {h//2} {int(w*.8)} {h//2} 250'); time.sleep(1.5); ltap('^Turn sideways$'); time.sleep(2.5); shot('viewer-sideways'); d=look(); ok(d.shape[1]>d.shape[0],'turns sideways'); back(); time.sleep(2); ok(look().shape[0]>look().shape[1] and bool(wait('^Old downloads$',5)),'and is upright again afterwards')
         open_('wide_view.jpg'); ltap('^Info$'); shot('viewer-info'); ok(bool(wait('4000 × 3000',5)),'Info has the details'); back(); time.sleep(.5); ok(bool(last(r'^\d+ of \d+$')),'Back closes Info first'); back()
     if open_('clip.mp4'):
-        time.sleep(2); p=wait('^Play$'); shot('viewer-video'); a=look(); ok(middle(a).std()>30,'video shows its first frame'); time.sleep(2); ok(secs(r'^\d+:\d\d$')==0 and bool(last('^Play$')),'and waits: nothing plays by itself'); ok(secs('left$')==12,f"time left: {last('left$')}")
+        time.sleep(2); p=wait('^Play$'); shot('viewer-video'); a=look(); ok(middle(a).std()>30,'video shows its first frame'); time.sleep(2); ok(secs(r'^\d+:\d\d$')==0 and bool(last('^Play$')),'and waits: nothing plays by itself'); ok(secs(r'^-\d+:\d\d$')==12,f"time left: {last(r'^-')}")
         xy(mid(p[1])); time.sleep(3); xy(mid(p[1])); time.sleep(1); s=secs(r'^\d+:\d\d$'); ok(bool(last('^Play$')) and s and 1<=s<=9,f'plays and pauses: at {s}s'); shot('viewer-video-paused'); ok(abs(middle(a)-middle(look())).mean()>1,'the picture has moved on')
         q=last('^Place in the recording$')[1]; xy((int(q[0]+(q[2]-q[0])*.75),mid(q)[1])); time.sleep(1.5); s=secs(r'^\d+:\d\d$'); ok(s in (8,9),f'jumps to three quarters: {s}s'); back()
     if open_('guide.pdf'):
         ok(bool(wait('^Page 1 of 3$',10)),'PDF opens'); time.sleep(1); shot('viewer-pdf'); a=look(); ltap('^Next page$'); time.sleep(1.2); ok(bool(wait('^Page 2 of 3$',5)) and abs(middle(a)-middle(look())).mean()>.3,'and turns the page'); back()
     if open_('notes.txt'): ok(bool(wait('Shopping for the test party',10)),'text file can be read'); shot('viewer-text'); back()
+    bucket()
     if open_('notes.txt'): k=mine("select count(*) from decision"); ltap('^Keep$'); ok(bool(wait('^Kept|kept',6)) and int(mine('select count(*) from decision'))==int(k)+1,'Keep from the preview, and back in the bucket')
+    bucket()
     if open_('guide.pdf'):
         ltap('^Bin$'); ok(bool(wait('go to trash first',5)),'Bin from the preview asks the same question as before'); tap('^Yes, bin 1$'); time.sleep(1); ok('guide.pdf' in sh('ls /sdcard/Download'),'and moves nothing')
-        app(); tap('^Bin pile waiting'); time.sleep(1.5); m=wait('^guide.pdf$'); hold((mid(m[1])[0],m[1][1]-120)); wait('^Page 1 of 3$',10); ltap('^Protect$'); time.sleep(1); ok(bool(wait("The bin's empty",8)) and 'guide.pdf' in sh('ls /sdcard/Download'),'protecting a binned file takes it out of the bin')
+        app(); tap('^Bin pile waiting'); time.sleep(1.5); m=wait('^guide.pdf$'); hold((mid(m[1])[0],m[1][1]-45)); wait('^Page 1 of 3$',10); ltap('^Protect$'); time.sleep(1); ok(bool(wait("The bin's empty",8)) and 'guide.pdf' in sh('ls /sdcard/Download'),'protecting a binned file takes it out of the bin')
     bucket()
     if open_('meme_0.jpg'):
         ltap('^Bin$'); tap('^Yes, bin 1$'); time.sleep(1); fav=lambda v: sh(f"content update --uri content://media/external/images/media --bind is_favorite:i:{v} --where \"_display_name='meme_0.jpg'\""); fav(1); app(); wait('Checking for|Looking (around|for)',60,gone=True); tap('^Bin pile waiting'); time.sleep(1); ok(bool(wait('unprotect 1 protected file',8)),'made a favourite while in the bin: the bin says it is blocked'); shot('protected-blocks')
         m=wait('^Move .* to trash'); ok(m is not True and m is not None,'the move button is there'); xy(mid(m[1])); time.sleep(2); ok(not wait('(?i)^(allow|move to trash)$',2) and 'meme_0.jpg' in sh('ls /sdcard/Download') and not [x for x in trashed() if 'meme' in x],'and pressing it does nothing'); back(); tap('^Bin pile waiting'); tap('^Take out$'); time.sleep(1); fav(0)
     app(); tap('Quick Tidy'); time.sleep(3); t=tiles(); d=int(decided()); a=pick([x for x in t if not x[0].startswith('Stack')]); hold(mid(a[1])); m=last(r'^\d+ of \d+$'); shot('viewer-floor'); ok(bool(m),f'from the floor: {m and m[0]}'); back(); time.sleep(1); ok(sorted(x for x,_ in tiles())==sorted(x for x,_ in t),'Back: the floor is exactly as it was'); hold(mid(a[1])); ltap('^Later$'); time.sleep(1.5); ok(len(tiles())==len(t)-1 and int(decided())==d+1,'Later from the preview, back on the floor')
-    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE default')
 def folder():
     """Share one folder by hand. It also holds a photo the gallery already knows, which must still count once."""
     app(); tap('^Settings$'); scroll_to('What File by File can see'); tap('What File by File can see'); scroll_to('^Pick a folder$'); tap('^Pick a folder$'); time.sleep(3); shot('android-picker')
@@ -327,7 +333,7 @@ def measure(name):
     def swipe(a,b,ms): sh(f'input swipe {a[0]} {a[1]} {b[0]} {b[1]} {ms}')
     def floor(n):
         q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(tiles(),6)]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
-        part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i]))])
+        part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i%2*2]))])
     import random
     app(); tap('Quick Tidy'); time.sleep(4); shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
     if last('^Start$'): ltap('^Start$')
