@@ -309,7 +309,7 @@ def crowd():
     ok(got==6000,f'{got} of {names} crowd files listed {time.time()-t:.1f}s after opening'); looked=lambda: int(mine('select count(*) from analysis where looked=1') or 0); left=looked(); a=time.time()
     while looked()<=left and time.time()-a<90: time.sleep(.5)
     print(f'     duplicate check of 1200 same-size candidates: {time.time()-a:.0f}s'); left=looked(); a=time.time(); time.sleep(12); print(f'     lookalike check: {(looked()-left)/(time.time()-a):.0f} photos a second on this emulator')
-    wait('Checking for|Looking (around|for)',150,gone=True); measure('v0.4.0, new'); ok(len(tiles())<=54,f'{len(tiles())} tiles drawn for {mine("select count(*) from tile")} waiting')
+    wait('Checking for|Looking (around|for)',150,gone=True); measure('v0.4.0, new')
     was=os.environ.get('FBF_LAST')
     if not was: return
     # The same phone, the same files: the last version as Kris had it, then this one put on over the top.
@@ -332,10 +332,13 @@ def measure(name):
     def part(n,l): sh(f'dumpsys gfxinfo {PKG} reset'); f={}; [(x(),time.sleep(.7),f.update(frames())) for x in l]; got[n]=f
     def swipe(a,b,ms): sh(f'input swipe {a[0]} {a[1]} {b[0]} {b[1]} {ms}')
     def floor(n):
-        t=tiles(); print(f'     {n}: {len(t)} tiles on the floor'); q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(t,min(6,len(t)))]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
+        t=tiles(); ok(0<len(t)<=54,f'{n}: {len(t)} tiles drawn of {mine("select count(*) from tile where session=(select max(session) from tile)")} in the newest tidy'); q=[pile(p) for p in ('Keep','Bin','Later')]; k=[mid(b) for _,b in random.Random(1).sample(t,min(6,len(t)))]; part(n+': drag',[lambda i=i,p=p: swipe(p,q[i%3],600) for i,p in enumerate(k)])
         part(n+': patch',[x for i in range(3) for x in (lambda i=i: swipe((90,int(h*(.22+.18*i))),(w-90,int(h*(.36+.18*i))),600),lambda i=i: xy(q[i%2*2]))])
     import random
-    app(); tap('Quick Tidy'); time.sleep(4); shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
+    app(); print('     home offers:',[t for t in texts() if 'Quick Tidy' in t or 'Big Mess' in t]); tap('Quick Tidy'); time.sleep(4)
+    if not tiles(): # the last measuring cleared that floor and was shut on its end page, so that's where it carries on. Anything else is a fault.
+        x=texts(); ok('All clear!' in x and mine("select count(*) from tile t join session s on s.id=t.session where s.mode=0 and s.ended is null and not exists (select 1 from decision d where instr(t.ids,d.id)>0)")=='0',f'an empty floor only because it was all tidied: {x[:6]}'); scroll(); tap('^Home$'); time.sleep(1); tap('^Quick Tidy$'); time.sleep(4)
+    shot('crowd-floor'); floor('Quick Tidy'); app(); tap('Big Mess'); time.sleep(1)
     if last('^Start$'): ltap('^Start$')
     time.sleep(5)
     for _ in range(12): # the first wave is only the few duplicates, so clear it to reach a full floor
