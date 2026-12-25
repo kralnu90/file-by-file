@@ -335,35 +335,35 @@ def quiet(secs=170): wait('Checking for|Looking (around|for)',secs,gone=True)
 def num(rx,secs=30):
     m=wait(rx,secs); return int(re.search(r'[\d,]+',m[0])[0].replace(',','')) if m else None
 def memory(): return int((re.search(r'TOTAL PSS:\s+(\d+)',sh(f'dumpsys meminfo {PKG}')) or [0,0])[1])//1000
-def pick_folder(rx,title):
-    app(); quiet(); tap('^Clean a folder'); ok(bool(wait('^Full of small files$',40)),'the folder page points out the folder full of small files'); shot('folders'); tap(rx); time.sleep(1)
+def pick_folder(rx,still=True):
+    app(); still and quiet(); tap('^Clean a folder'); ok(bool(wait('^Full of small files$',40)),'the folder page points out the folder full of small files'); shot('folders'); tap(rx); time.sleep(1)
 def crate(): return next(((t,b) for t,b in tiles() if t.startswith('Folder ')),None)
 def aim():
     """Clean chosen folders whatever their age, with a folder of small files as one crate and a favourite inside it."""
     old_game('Download/Old Game',800,150); sh('mkdir -p "/sdcard/Documents/Old Notes"; for i in 1 2 3 4 5; do head -c 200$i /dev/urandom > "/sdcard/Documents/Old Notes/n$i.pdf"; done; content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(3); all_files(); G='Download/Old Game'
     print(sh("content update --uri content://media/external/images/media --bind is_favorite:i:1 --where \"_display_name='p00800.png'\" 2>&1").strip()[:200]); ok(listed('is_favorite=1')==4,'one picture in the old game is a favourite')
     names=lambda: sh(f'cd "/data/media/0/{G}" && find . -type f ! -name ".trashed-*" -exec md5sum {{}} + | sort -k2'); before=names()
-    pick_folder('^Old Game$',''); x=' | '.join(texts()); ok('950 files' in x and '1 protected file, staying put' in x,'count, size and the protected file are shown'); tap('^Files$'); time.sleep(.8); tap('^Name$'); time.sleep(.8); shot('folders-one-ticked')
+    pick_folder('^Old Game$'); x=' | '.join(texts()); ok('950 files' in x and '1 protected file, staying put' in x,'count, size and the protected file are shown'); tap('^Files$'); time.sleep(.8); tap('^Name$'); time.sleep(.8); shot('folders-one-ticked')
     m=scroll_to('^Documents$'); ok(bool(m),'other folders are listed'); xy(mid(m[1])); m=wait('^2 folders ·',8); ok(bool(m),'two folders picked: '+(m[0] if m else str(texts()[-8:]))); shot('folders-two-ticked'); tap('^Tidy these$'); time.sleep(3)
     m=wait('^Cleaning: ',20); ok(bool(m) and 'and 1 more' in m[0],'the banner says what is being cleaned: '+(m[0] if m else '?')); shot('folder-floor'); c=crate(); ok(bool(c) and '949 files' in c[0],'files that arrived today are in it, as one crate: '+(c[0] if c else str(texts()[:12])))
     if not c: where(); return
     ok(int(mine('select count(*) from tile where folder is not null and session=(select max(id) from session)'))==1,'one tile for the whole folder')
     xy(mid(c[1])); xy(pile('Bin')); time.sleep(1.5); ok(decided()=='0' and bool(wait('^1 protected file in here',8)) and not wait('^Bin whole folder$',1),'a favourite inside stops the whole folder being binned, and it says which'); shot('crate-protected'); tap('^Close$')
-    for p,want in (('Keep',1),('Later',3)): c=crate(); xy(mid(c[1])); xy(pile(p)); time.sleep(2); ok(decided()=='949' and not crate(),f'{p}: 949 files in one go'); tap('^Undo$'); time.sleep(2); ok(decided()=='0' and bool(crate()),'and one undo brings it back')
+    for p,want in (('Keep',1),('Later',3)): c=crate(); xy(mid(c[1])); xy(pile(p)); time.sleep(2); ok(decided()=='949' and not crate(),f'{p}: 949 files in one go'); tap('^Keep going$'); tap('^Undo$'); time.sleep(2); wait('^Keep going$',3) and tap('^Keep going$'); ok(decided()=='0' and bool(crate()),'and one undo brings it back')
     c=crate(); xy(mid(c[1])); tap('^Look$'); time.sleep(1); scroll_to('^Bin the other 949 files$'); tap('^Bin the other 949 files$'); time.sleep(2); ok(decided()=='949' and not trashed(),'bin the others: on the pile, nothing moved'); shot('crate-binned')
     app(); tap('^Bin pile waiting'); time.sleep(2); lines=[t for t in texts() if t=='Old Game']; shot('bin-folder-line'); ok(len(lines)>=1 and not [t for t in texts() if '.rxdata' in t and 'Biggest' not in t],'the review shows the folder as a line, not 949 files'); scroll_to('^Show all 800$'); tap('^Show all 800$'); time.sleep(1.5); scroll(); ok(bool(wait('rxdata',8)),'and every file when asked'); shot('bin-folder-open'); 
     tap('^Move 800 other files to trash'); time.sleep(1); tap("^I've checked them"); tap('^Move 800 to trash$'); time.sleep(1); shot('moving-800'); got=num('files moved to trash$',240); shot('moved-800'); ok(got==800 and in_trash(G)==800,f'app says {got}, the disk says {in_trash(G)}')
     tap('still waiting'); tap('^Move 149 files to trash$'); tap('(?i)^(allow|move to trash)$',40); got=num('files moved to trash$',90); ok(got==149 and in_trash(G)==949,f'and the pictures, through Android: {got}, {in_trash(G)} in the trash'); ok('p00800.png' in sh(f'ls "/sdcard/{G}/Pictures"'),'the favourite never moved')
     app(); tap('^More$'); tap('^In the trash$'); time.sleep(3); shot('trash-folder-line'); tap('^Tick all 949$'); time.sleep(1); tap('^Put 949 back$'); tap('(?i)^(allow|restore|move out of trash)$',60); got=num('files put back$',240); shot('put-back-949'); ok(got==949 and in_trash(G)==0 and names()==before,f'{got} put back, every one where it was with the same contents')
     # the lot again, opened this time
-    pick_folder('^Old Game$',''); tap('^Tidy this$'); time.sleep(3); c=crate(); xy(mid(c[1])); tap('^Look$'); time.sleep(1); scroll_to('^Open to sort inside$'); tap('^Open to sort inside$'); time.sleep(3); shot('crate-opened'); ok(len(tiles())>10 and not crate(),f'opened: {len(tiles())} files on the floor to sort one by one'); ok(mine('select count(*) from tile where session=(select max(id) from session)')=='949','all 949 are in the tidy')
+    pick_folder('^Old Game$'); tap('^Tidy this$'); time.sleep(3); c=crate(); xy(mid(c[1])); tap('^Look$'); time.sleep(1); scroll_to('^Open to sort inside$'); tap('^Open to sort inside$'); time.sleep(3); shot('crate-opened'); ok(len(tiles())>10 and not crate(),f'opened: {len(tiles())} files on the floor to sort one by one'); ok(mine('select count(*) from tile where session=(select max(id) from session)')=='949','all 949 are in the tidy')
     sh(f'rm -rf "/sdcard/{G}" "/sdcard/Documents/Old Notes"; content call --uri content://media --method scan_volume --arg external_primary')
 def flood():
     """Thirty thousand files to the trash: is the count honest, what if the app is shut halfway, how long and how much memory?"""
     G='Download/Big Old Game'; S,P=28000,2000; t=time.time(); old_game(G,S,P); all_files(); print(f'     making them took {time.time()-t:.0f}s'); app(); t=time.time(); got=0
     while got<S+P and time.time()-t<240: got=int(mine(f"select count(*) from file where folder like '{G}%'") or 0); time.sleep(1)
-    ok(got==S+P,f'{got:,} listed {time.time()-t:.0f}s after opening'); quiet(); print('     memory with everything listed:',memory(),'MB'); peak=[0]
-    t=time.time(); pick_folder('^Big Old Game$',''); tap('^Tidy this$'); c=None
+    ok(got==S+P,f'{got:,} listed {time.time()-t:.0f}s after opening'); print('     memory with everything listed:',memory(),'MB'); peak=[0]
+    t=time.time(); pick_folder('^Big Old Game$',False); tap('^Tidy this$'); c=None
     while not c and time.time()-t<90: c=crate()
     ok(bool(c) and '30,000 files' in c[0],'one crate: '+(c[0] if c else str(texts()[:10]))); shot('flood-crate')
     if not c: where(); return
@@ -384,7 +384,7 @@ def flood():
     t=go(S); seen,lies=watch(7000,500); rate=(seen[-1][0] if seen else 0)/(time.time()-t); shot('flood-moving'); ok(len(seen)>2 and not lies,f'the count goes up and is never ahead of the disk: {len(seen)} looks, {rate:.0f} files a second')
     sh(f'am force-stop {PKG}'); time.sleep(3); really=in_trash(G); t=time.time(); sh(f'am start -W -n {PKG}/com.kralnugames.filebyfile.MainActivity'); m=wait('^Where it got to$',120); shot('flood-cut-short'); ok(bool(m),f'shut halfway: the next opening says so, {time.time()-t:.0f}s')
     if m: a,b=num('files moved to trash$',5),num('files not moved$',5); ok(a==really and b==S-really,f'and accounts for every file: {a} moved, {b} not; the disk says {really} and {S-really}')
-    app(); quiet(); tap('^Bin pile waiting'); left=S-really; wait(r'^Move [\d,]+ other files',60); t=go(left); seen,lies=watch(None,1000); took=time.time()-t; m=num('files moved to trash$',30); shot('flood-report'); ok(m==left and in_trash(G)==S and not lies,f'the rest: app says {m}, disk {in_trash(G)-really}. {took:.0f}s, {left/took:.0f} files a second'); print('     the summary:',[x for x in texts() if 'trash' in x or 'took' in x][:4])
+    app(); tap('^Bin pile waiting'); left=S-really; wait(r'^Move [\d,]+ other files',60); t=go(left); seen,lies=watch(None,1000); took=time.time()-t; m=num('files moved to trash$',30); shot('flood-report'); ok(m==left and in_trash(G)==S and not lies,f'the rest: app says {m}, disk {in_trash(G)-really}. {took:.0f}s, {left/took:.0f} files a second'); print('     the summary:',[x for x in texts() if 'trash' in x or 'took' in x][:4])
     tap('still waiting'); wait('^Move 2,000 files to trash$',60); tap('^Move 2,000 files to trash$'); t=time.time()
     for i in range(2): wait('(?i)^(allow|move to trash)$',90); shot(f'android-part-{i+1}'); tap('(?i)^(allow|move to trash)$',10); time.sleep(2)
     m=num('files moved to trash$',200); ok(m==P and in_trash(G)==S+P and on_disk(G)==0,f'2,000 pictures in two questions from Android, {time.time()-t:.0f}s: app says {m}. All {in_trash(G):,} are in the trash'); print(f'     most memory while moving: {peak[0]} MB')
