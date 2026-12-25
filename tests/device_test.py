@@ -354,9 +354,9 @@ def aim():
     app(); tap('^Bin pile waiting'); time.sleep(2); lines=[t for t in texts() if t=='Old Game']; shot('bin-folder-line'); ok(len(lines)>=1 and not [t for t in texts() if '.rxdata' in t and 'Biggest' not in t],'the review shows the folder as a line, not 949 files'); scroll_to('^Show all 800$'); tap('^Show all 800$'); time.sleep(1.5); scroll(); ok(bool(wait('rxdata',8)),'and every file when asked'); shot('bin-folder-open'); 
     tap('^Move 800 other files to trash'); time.sleep(1); tap("^I've checked them"); tap('^Move 800 to trash$'); time.sleep(1); shot('moving-800'); got=num('files moved to trash$',240); shot('moved-800'); ok(got==800 and in_trash(G)==800,f'app says {got}, the disk says {in_trash(G)}')
     tap('still waiting'); tap('^Move 149 files to trash$'); tap('(?i)^(allow|move to trash)$',40); got=num('files moved to trash$',90); ok(got==149 and in_trash(G)==949,f'and the pictures, through Android: {got}, {in_trash(G)} in the trash'); ok('p00800.png' in sh(f'ls "/sdcard/{G}/Pictures"'),'the favourite never moved')
-    app(); tap('^More$'); tap('^In the trash$'); time.sleep(3); shot('trash-folder-line'); tap('^Tick all 949$'); time.sleep(1); tap('^Put 949 back$'); tap('(?i)^(allow|restore|move out of trash)$',60); got=num('files put back$',240); shot('put-back-949'); ok(got==949 and in_trash(G)==0 and names()==before,f'{got} put back, every one where it was with the same contents')
+    app(); tap('^More$'); tap('^In the trash$'); time.sleep(3); shot('trash-folder-line'); tap('^Tick all 949$'); time.sleep(1); tap('^Put 949 back$'); tap('(?i)^(allow|restore|move out of trash)$',60); got=num(r'^[\d,]+ files put back$',240); shot('put-back-949'); ok(got==949 and in_trash(G)==0 and names()==before,f'{got} put back, every one where it was with the same contents')
     # the lot again, opened this time
-    pick_folder('^Old Game$'); tap('^Tidy this$'); time.sleep(3); c=crate(); xy(mid(c[1])); tap('^Look$'); time.sleep(1); scroll_to('^Open to sort inside$'); tap('^Open to sort inside$'); time.sleep(3); shot('crate-opened'); ok(len(tiles())>10 and not crate(),f'opened: {len(tiles())} files on the floor to sort one by one'); ok(mine('select count(*) from tile where session=(select max(id) from session)')=='949','all 949 are in the tidy')
+    pick_folder('^Old Game$'); tap('^Tidy this$'); time.sleep(3); c=crate(); xy(mid(c[1])); tap('^Look$'); time.sleep(1); scroll_to('^Open to sort inside$'); tap('^Open to sort inside$'); time.sleep(3); shot('crate-opened'); c=crate(); ok(len(tiles())>10 and bool(c) and c[0].startswith('Folder Data, 800 files'),f'opened: {len(tiles())} tiles on the floor, the pictures one by one and a smaller crate: {c and c[0]}'); n=mine('select count(*),sum(folder is not null) from tile where session=(select max(id) from session)'); ok(n=='150|1',f'149 pictures and one crate of 800, so all 949: {n}')
     sh(f'rm -rf "/sdcard/{G}" "/sdcard/Documents/Old Notes"; content call --uri content://media --method scan_volume --arg external_primary')
 def flood():
     """Thirty thousand files to the trash: is the count honest, what if the app is shut halfway, how long and how much memory?"""
@@ -367,7 +367,7 @@ def flood():
     while not c and time.time()-t<90: c=crate()
     ok(bool(c) and '30,000 files' in c[0],'one crate: '+(c[0] if c else str(texts()[:10]))); shot('flood-crate')
     if not c: where(); return
-    xy(mid(c[1])); t=time.time(); xy(pile('Bin')); m=wait('30,000 files on the bin pile',30); ok(bool(m) and in_trash(G)==0,f'binned in one go, {time.time()-t:.1f}s, nothing moved yet'); t=time.time(); app(); ok(bool(wait('^Bin pile waiting',60)),f'shut and opened again: still on the pile, {time.time()-t:.0f}s'); tap('^Bin pile waiting'); t=time.time(); m=wait('^Show all 28,000$',60); ok(bool(m),f'the review opens in {time.time()-t:.1f}s with the folder on a line'); shot('flood-review')
+    xy(mid(c[1])); t=time.time(); xy(pile('Bin')); m=wait('30,000 files on the bin pile',30); ok(bool(m) and in_trash(G)==0,f'binned in one go, {time.time()-t:.1f}s, nothing moved yet'); t=time.time(); app(); ok(bool(wait('^Bin pile waiting',60)),f'shut and opened again: still on the pile, {time.time()-t:.0f}s'); tap('^Bin pile waiting'); t=time.time(); m=wait('^Move 28,000 other files to trash',60); took=time.time()-t; shot('flood-review'); ok(bool(m) and took<30,f'the review opens in {took:.1f}s'); ok(bool(scroll_to('^Show all 28,000$')),'with the folder on a line')
     def go(n): tap(f'^Move {n:,} other files to trash',40); time.sleep(1); tap("^I've checked them"); tap(f'^Move {n:,} to trash$'); return time.time()
     def watch(until,limit):
         """Reads the screen, then the disk. The app must never claim more than has really gone."""
@@ -378,7 +378,7 @@ def flood():
             if line and line.endswith('moved'):
                 n=int(line.split()[0].replace(',','')); d=in_trash(G); seen.append((n,d)); lies+=n>d; peak[0]=max(peak[0],memory())
                 if until and n>=until: break
-            if any(re.search('files moved to trash$|^Where it got to$|files put back$',v) for v in x): break
+            if any(re.search(r'files moved to trash$|^Where it got to$|^[\d,]+ files put back$',v) for v in x): break
             time.sleep(1.5)
         print('     phases:',phases,'| the app said / really in the trash:',seen[::max(1,len(seen)//12)]); return seen,lies
     t=go(S); seen,lies=watch(7000,500); rate=(seen[-1][0] if seen else 0)/(time.time()-t); shot('flood-moving'); ok(len(seen)>2 and not lies,f'the count goes up and is never ahead of the disk: {len(seen)} looks, {rate:.0f} files a second')
@@ -390,10 +390,10 @@ def flood():
     m=num('files moved to trash$',200); ok(m==P and in_trash(G)==S+P and on_disk(G)==0,f'2,000 pictures in two questions from Android, {time.time()-t:.0f}s: app says {m}. All {in_trash(G):,} are in the trash'); print(f'     most memory while moving: {peak[0]} MB')
     if time.time()-t0>1500: print('     no time left to put them back on this phone'); return
     app(); tap('^More$'); t=time.time(); tap('^In the trash$'); ok(bool(wait('^Tick all 30,000$',90)),f'the trash page lists them in {time.time()-t:.0f}s'); shot('flood-trash'); tap('^Tick all 30,000$'); time.sleep(2); tap('^Put 30,000 back$'); t=time.time(); end=t+800
-    while time.time()<end and not wait('files put back$',1): 
+    while time.time()<end and not wait(r'^[\d,]+ files put back$',1): 
         if wait('(?i)^(allow|restore|move out of trash)$',1): tap('(?i)^(allow|restore|move out of trash)$',5)
         time.sleep(2)
-    m=num('files put back$',5); shot('flood-put-back'); ok(m==S+P and on_disk(G)==S+P and in_trash(G)==0,f'{m} put back in {time.time()-t:.0f}s; disk says {on_disk(G):,}')
+    m=num(r'^[\d,]+ files put back$',5); shot('flood-put-back'); ok(m==S+P and on_disk(G)==S+P and in_trash(G)==0,f'{m} put back in {time.time()-t:.0f}s; disk says {on_disk(G):,}')
 def listed_():
     """The tidy buttons wait while files are being listed, so do the same, and say so if it was needed."""
     if wait('Looking around',1): t=time.time(); wait('Looking around',60,gone=True); print(f'     was listing files on opening, for {time.time()-t:.0f}s more')
